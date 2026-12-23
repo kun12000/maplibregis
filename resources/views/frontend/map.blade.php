@@ -267,6 +267,12 @@
 
     <script>
         // Fungsi global untuk modal preview gambar
+        function layerColor(id) {
+            const palette = ['#22d3ee','#60a5fa','#f97316','#a78bfa','#34d399','#f43f5e','#eab308','#2dd4bf','#fb7185','#818cf8'];
+            let h = 0; const s = String(id || '');
+            for (let i = 0; i < s.length; i++) h = ((h << 5) - h) + s.charCodeAt(i);
+            return palette[Math.abs(h) % palette.length];
+        }
         function openImagePreview(imgUrl) {
             const modal = document.getElementById('imagePreviewModal');
             const img = document.getElementById('previewModalImg');
@@ -576,12 +582,7 @@
                     this.map.once('idle', once);
                 },
                 _layerName(id) { return String(id || '').split(':').pop(); },
-                _layerColor(id) {
-                    const palette = ['#22d3ee','#60a5fa','#f97316','#a78bfa','#34d399','#f43f5e','#eab308','#2dd4bf','#fb7185','#818cf8'];
-                    let h = 0; const s = String(id || '');
-                    for (let i=0;i<s.length;i++) h = ((h<<5)-h) + s.charCodeAt(i);
-                    return palette[Math.abs(h) % palette.length];
-                },
+                _layerColor(id) { return layerColor(id); },
                 _buildMvtTileUrl(layerId, cqlFilter) {
                     const name = this._layerName(layerId);
                     const base = window.location.origin + `/tiles/${encodeURIComponent(name)}/{z}/{x}/{y}.pbf`;

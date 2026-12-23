@@ -22,18 +22,23 @@ class LayerObserver
     private function clearAllLayerCaches(Layer $layer): void
     {
         $workspace = $layer->workspace ?? config('geoserver.workspace', 'webgis');
-        $base      = 'geoserver_layers_frontend_' . $workspace;
+        $bases     = [
+            'geoserver_layers_frontend_' . $workspace,
+            'geoserver_layers_frontend_v2_' . $workspace,
+        ];
 
-        // Hapus cache guest
-        Cache::forget($base . '_guest');
+        foreach ($bases as $base) {
+            // Hapus cache guest
+            Cache::forget($base . '_guest');
 
-        // Hapus cache semua user terdaftar
-        User::select('id')->each(function (User $user) use ($base) {
-            Cache::forget($base . '_' . $user->id);
-        });
+            // Hapus cache semua user terdaftar
+            User::select('id')->each(function (User $user) use ($base) {
+                Cache::forget($base . '_' . $user->id);
+            });
 
-        // Hapus key lama (tanpa suffix) agar backward-compatible
-        Cache::forget($base);
+            // Hapus key lama (tanpa suffix) agar backward-compatible
+            Cache::forget($base);
+        }
 
         // Hapus cache monitoring
         Cache::forget('map_monitor_layers');

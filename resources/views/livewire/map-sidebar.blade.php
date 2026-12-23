@@ -442,12 +442,17 @@
                 <div x-show="layer.checked"
                     class="bg-slate-50 p-3 rounded-2xl border border-slate-100 shadow-sm transition-all">
                     <div class="flex items-center gap-2 mb-3 border-b border-slate-200 pb-2">
-                        <div class="w-2 h-2 rounded-full bg-blue-500 animate-pulse"></div>
                         <p class="text-xs font-bold text-slate-700 truncate" x-text="layer.title || layer.name"></p>
                     </div>
                     <div class="flex justify-center bg-white p-3 rounded-xl border border-slate-100 overflow-hidden">
-                        <img :src="`{{ config('geoserver.url') }}/wms?REQUEST=GetLegendGraphic&VERSION=1.0.0&FORMAT=image/png&LAYER=${layer.id}&legend_options=fontName:Arial;fontSize:10;fontAntiAliasing:true`"
-                            class="max-w-full h-auto transform hover:scale-105 transition-transform" alt="Legenda">
+                        <svg width="28" height="28" viewBox="0 0 28 28" class="hover:scale-105 transition-transform">
+                            <circle x-show="['POINT','MULTIPOINT'].includes(layer.geom_type)" cx="14" cy="14" r="6"
+                                :fill="layerColor(layer.id)" :stroke="layerColor(layer.id)"></circle>
+                            <rect x-show="['POLYGON','MULTIPOLYGON'].includes(layer.geom_type)" x="4" y="7" width="20" height="14" rx="2"
+                                :fill="layerColor(layer.id)" fill-opacity="0.3" :stroke="layerColor(layer.id)" stroke-width="2"></rect>
+                            <line x-show="!['POINT','MULTIPOINT','POLYGON','MULTIPOLYGON'].includes(layer.geom_type)"
+                                x1="3" y1="22" x2="25" y2="6" :stroke="layerColor(layer.id)" stroke-width="4" stroke-linecap="round"></line>
+                        </svg>
                     </div>
                 </div>
             </template>

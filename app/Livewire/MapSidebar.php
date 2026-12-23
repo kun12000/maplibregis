@@ -59,7 +59,7 @@ class MapSidebar extends Component
         $user = auth()->user();
 
         $userId = auth()->id() ?? 'guest';
-        $cacheKey = 'geoserver_layers_frontend_' . $this->targetWorkspace . '_' . $userId;
+        $cacheKey = 'geoserver_layers_frontend_v2_' . $this->targetWorkspace . '_' . $userId;
 
         return Cache::remember($cacheKey, now()->addHours(2), function () use ($user) {
             try {
@@ -73,19 +73,20 @@ class MapSidebar extends Component
                     }
                 }
 
-                $geomSet = [];
+                $geomMeta = [];
                 if ($dbLayers->isNotEmpty()) {
                     try {
-                        $geomTables = DB::table('geometry_columns')
+                        $geomRows = DB::table('geometry_columns')
                             ->where('f_table_schema', 'public')
                             ->whereIn('f_table_name', $dbLayers->keys()->all())
-                            ->pluck('f_table_name')
-                            ->all();
-                        $geomSet = array_flip($geomTables);
+                            ->get(['f_table_name', 'type']);
+                        foreach ($geomRows as $row) {
+                            $geomMeta[$row->f_table_name] = strtoupper((string) ($row->type ?? ''));
+                        }
                     } catch (\Exception $e) {
                         foreach ($dbLayers->keys() as $tableName) {
                             if (Schema::hasTable($tableName)) {
-                                $geomSet[$tableName] = true;
+                                $geomMeta[$tableName] = 'GEOMETRY';
                             }
                         }
                     }
@@ -93,7 +94,7 @@ class MapSidebar extends Component
 
                 $allLayers = [];
                 foreach ($dbLayers as $technicalName => $dbLayer) {
-                    if (!isset($geomSet[$technicalName])) {
+                    if (!array_key_exists($technicalName, $geomMeta)) {
                         continue;
                     }
                     $allLayers[] = [
@@ -102,6 +103,7 @@ class MapSidebar extends Component
                         'title' => $dbLayer->title ?? ucwords(str_replace(['_', '-'], ' ', $technicalName)),
                         'workspace' => $this->targetWorkspace,
                         'project' => $dbLayer->project,
+                        'geom_type' => $geomMeta[$technicalName] ?: 'GEOMETRY',
                         'checked' => false,
                         'opacity' => 100,
                     ];
