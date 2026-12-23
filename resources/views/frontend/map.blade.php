@@ -608,7 +608,7 @@
                             layerIds.forEach(id => { if (this.map.getLayer(id)) this.map.removeLayer(id); });
                             if (this.map.getSource(sourceId)) this.map.removeSource(sourceId);
 
-                            this.map.addSource(sourceId, { type: 'vector', tiles: [url], minzoom: 0, maxzoom: 22, promoteId: '__fid' });
+                            this.map.addSource(sourceId, { type: 'vector', tiles: [url], minzoom: 0, maxzoom: 14, promoteId: '__fid' });
                             this.map.addLayer({ id: fillId, type: 'fill', source: sourceId, 'source-layer': sourceLayer, filter: ['any', ['==', ['geometry-type'], 'Polygon'], ['==', ['geometry-type'], 'MultiPolygon']], paint: { 'fill-color': color, 'fill-opacity': Math.max(0.05, opacity * 0.25) } }, beforeId);
                             this.map.addLayer({ id: lineId, type: 'line', source: sourceId, 'source-layer': sourceLayer, filter: ['any', ['==', ['geometry-type'], 'LineString'], ['==', ['geometry-type'], 'MultiLineString'], ['==', ['geometry-type'], 'Polygon'], ['==', ['geometry-type'], 'MultiPolygon']], paint: { 'line-color': color, 'line-width': ['interpolate', ['linear'], ['zoom'], 5, 1, 12, 2, 18, 4], 'line-opacity': opacity } }, beforeId);
                             this.map.addLayer({ id: pointId, type: 'circle', source: sourceId, 'source-layer': sourceLayer, filter: ['any', ['==', ['geometry-type'], 'Point'], ['==', ['geometry-type'], 'MultiPoint']], paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 5, 3, 12, 5, 18, 8], 'circle-color': color, 'circle-stroke-color': '#0f172a', 'circle-stroke-width': 1.2, 'circle-opacity': opacity, 'circle-stroke-opacity': opacity } });

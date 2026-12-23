@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use App\Services\MapLayerService;
@@ -33,6 +34,13 @@ class MvtController extends Controller
             return $this->emptyTile();
         }
 
+        $cql = $request->query('cql_filter', '');
+        $cacheKey = $this->tileCacheKey($tableName, $z, $x, $y, $cql);
+        $cached = Cache::get($cacheKey);
+        if (is_string($cached)) {
+            return $this->tileResponse($cached, 'HIT');
+        }
+
         $geomInfo = DB::selectOne(
             "SELECT f_geometry_column FROM geometry_columns WHERE f_table_schema = 'public' AND f_table_name = ?",
             [$tableName]
@@ -47,7 +55,6 @@ class MvtController extends Controller
             return $this->emptyTile();
         }
 
-        $cql = $request->query('cql_filter', '');
         $filterQuery = DB::table($tableName);
         if (!empty($cql)) {
             $this->cqlService->applyToQuery($filterQuery, $cql, Schema::getColumnListing($tableName));
@@ -86,9 +93,36 @@ class MvtController extends Controller
             return $this->emptyTile();
         }
 
+        Cache::put($cacheKey, $mvt, now()->addHours(6));
+
+        return $this->tileResponse($mvt, 'MISS');
+    }
+
+    protected function tileCacheKey(string $tableName, int $z, int $x, int $y, string $cql): string
+    {
+        $cqlHash = $cql !== '' ? md5($cql) : 'nocql';
+        $version = Cache::get($this->tileVersionKey($tableName), 1);
+        return "mvt:v{$version}:{$tableName}:{$z}:{$x}:{$y}:{$cqlHash}";
+    }
+
+    protected function tileVersionKey(string $tableName): string
+    {
+        return "mvt:ver:{$tableName}";
+    }
+
+    public static function bustTileCache(string $tableName): void
+    {
+        $key = "mvt:ver:{$tableName}";
+        $version = (int) Cache::get($key, 1);
+        Cache::forever($key, $version + 1);
+    }
+
+    protected function tileResponse(string $mvt, string $cacheState)
+    {
         return response($mvt, 200)
             ->header('Content-Type', 'application/vnd.mapbox-vector-tile')
-            ->header('Cache-Control', 'public, max-age=300');
+            ->header('Cache-Control', 'public, max-age=300')
+            ->header('X-MVT-Cache', $cacheState);
     }
 
     protected function emptyTile()

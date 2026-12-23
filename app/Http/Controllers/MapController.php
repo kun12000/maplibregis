@@ -133,6 +133,7 @@ XML;
                 ->post($geoserverWfsUrl);
 
             if ($response->successful() && !str_contains($response->body(), 'ExceptionReport')) {
+                MvtController::bustTileCache($this->layerService->getTableName($validated['layerId']));
                 return response()->json(['status' => 'success']);
             }
 
