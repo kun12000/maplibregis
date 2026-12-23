@@ -11,9 +11,6 @@ Route::get('/', function () {
     return view('frontend.map');
 })->name('frontend.map');
 
-// Proxy WMS tile (public, no session/CSRF so tiles load fast)
-Route::get('/api/map/wms-tile', [MapController::class, 'proxyWmsTile'])->name('map.api.wms-tile');
-
 // MVT tiles (public, no auth, no session)
 Route::get('/tiles/{layer}/{z}/{x}/{y}.pbf', [MvtController::class, 'tile'])->where(['z' => '\d+', 'x' => '\d+', 'y' => '\d+']);
 

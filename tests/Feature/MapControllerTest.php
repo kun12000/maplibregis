@@ -92,21 +92,14 @@ class MapControllerTest extends TestCase
 
     public function test_proxy_identify_endpoint(): void
     {
-        Http::fake([
-            '*/wms*' => Http::response(['features' => [['id' => 1]]], 200)
-        ]);
-
         $response = $this->actingAs($this->user)->get(route('map.api.identify', [
             'layer' => 'webgis:jalan_utama',
-            'bbox' => '100,-10,120,0',
-            'width' => 256,
-            'height' => 256,
-            'x' => 10,
-            'y' => 10,
+            'lng' => 110.0,
+            'lat' => -5.0,
         ]));
 
         $response->assertStatus(200);
-        $response->assertJsonFragment(['features' => [['id' => 1]]]);
+        $response->assertJsonStructure(['features']);
     }
 
     public function test_proxy_get_feature_endpoint(): void

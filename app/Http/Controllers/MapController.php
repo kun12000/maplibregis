@@ -219,45 +219,6 @@ XML;
         return response()->json(['cql_filter' => $normalized]);
     }
 
-    /**
-     * Proxy: WMS GetMap dari GeoServer (tile gambar layer di peta)
-     * Mencegah eksposur URL GeoServer langsung ke browser.
-     */
-    public function proxyWmsTile(Request $request)
-    {
-        $baseUrl   = rtrim(config('geoserver.url'), '/');
-        $workspace = config('geoserver.workspace');
-        $gsUser    = config('geoserver.user');
-        $gsPass    = config('geoserver.pass');
-
-        $params = $request->query();
-        unset($params['_t']);
-
-        try {
-            $response = Http::withBasicAuth($gsUser, $gsPass)
-                ->timeout(15)
-                ->get($baseUrl . '/' . $workspace . '/wms', $params);
-
-            if ($response->failed()) {
-                return response()->json(['error' => 'GeoServer WMS error'], 502);
-            }
-
-            $contentType = $response->header('Content-Type') ?: 'image/png';
-
-            if (!str_starts_with($contentType, 'image/')) {
-                return response()->json([
-                    'error'  => 'GeoServer WMS error',
-                    'detail' => str($response->body())->limit(500),
-                ], 502);
-            }
-
-            return response($response->body(), 200)
-                ->header('Content-Type', $contentType)
-                ->header('Cache-Control', 'public, max-age=3600');
-        } catch (\Exception $e) {
-            return response()->json(['error' => $e->getMessage()], 502);
-        }
-    }
 
     /**
      * Proxy: GetFeatureInfo dari GeoServer (Identifikasi fitur klik peta)
