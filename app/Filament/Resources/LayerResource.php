@@ -6,12 +6,14 @@ use App\Filament\Resources\LayerResource\Pages;
 use App\Models\Layer;
 use Filament\Forms;
 use Filament\Forms\Form;
+use Filament\Forms\Get;
+use Filament\Forms\Set;
 use Filament\Resources\Resource;
 use Filament\Tables;
 use Filament\Tables\Table;
-use Illuminate\Support\Facades\Http;
-use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Filament\Notifications\Notification;
 
 class LayerResource extends Resource
@@ -29,11 +31,41 @@ class LayerResource extends Resource
                 Forms\Components\Section::make('Informasi Layer')
                     ->description('Pastikan tabel sudah tersedia di database PostgreSQL/PostGIS Anda.')
                     ->schema([
-                        Forms\Components\TextInput::make('name')
+                        Forms\Components\Select::make('name')
                             ->label('Nama Tabel (di PostGIS)')
                             ->required()
                             ->unique(ignoreRecord: true)
-                            ->placeholder('contoh: well_indonesia'),
+                            ->searchable()
+                            ->options(function (?Layer $record): array {
+                                try {
+                                    $names = DB::table('geometry_columns')
+                                        ->select('f_table_name')
+                                        ->where('f_table_schema', 'public')
+                                        ->whereNotExists(function ($q) {
+                                            $q->select(DB::raw(1))
+                                                ->from('layers')
+                                                ->whereColumn('layers.name', 'geometry_columns.f_table_name');
+                                        })
+                                        ->orderBy('f_table_name')
+                                        ->pluck('f_table_name')
+                                        ->all();
+                                } catch (\Throwable $e) {
+                                    $names = [];
+                                }
+
+                                if ($record && $record->name && !in_array($record->name, $names, true)) {
+                                    array_unshift($names, $record->name);
+                                }
+
+                                return array_combine($names, $names);
+                            })
+                            ->live()
+                            ->afterStateUpdated(function (?string $state, Set $set, Get $get): void {
+                                if (blank($state) || filled($get('title'))) {
+                                    return;
+                                }
+                                $set('title', Str::of($state)->replace(['_', '-'], ' ')->title()->toString());
+                            }),
 
                         Forms\Components\TextInput::make('title')
                             ->label('Judul Layer (Tampil di Web)')
@@ -51,26 +83,20 @@ class LayerResource extends Resource
                             ->columnSpanFull(),
                     ])->columns(2),
 
-                Forms\Components\Section::make('Konfigurasi Layer')
-                    ->schema([
-                        Forms\Components\TextInput::make('workspace')
-                            ->label('Workspace')
-                            ->default(config('map.workspace', 'webgis'))
-                            ->required(),
-
-                        Forms\Components\TextInput::make('datastore')
-                            ->label('DataStore PostGIS')
-                            ->default('geodb_postgis')
-                            ->required(),
-                    ])->columns(2),
-
                 Forms\Components\Section::make('Visibilitas')
                     ->schema([
                         Forms\Components\Toggle::make('is_public')
                             ->label('Layer Publik (dapat dilihat tanpa login)')
                             ->helperText('Jika aktif, layer ini muncul di peta untuk pengunjung yang belum login.')
                             ->default(false),
-                    ])
+
+                        Forms\Components\Toggle::make('is_published')
+                            ->label('Langsung publish')
+                            ->helperText('Jika aktif, layer langsung dipublish saat disimpan.')
+                            ->default(fn (): bool => (bool) auth()->user()?->hasRole('super_admin'))
+                            ->visible(fn (): bool => (bool) auth()->user()?->hasRole('super_admin'))
+                            ->dehydrated(fn (): bool => (bool) auth()->user()?->hasRole('super_admin')),
+                    ]),
             ]);
     }
 

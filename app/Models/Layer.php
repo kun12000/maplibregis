@@ -25,6 +25,18 @@ class Layer extends Model
         'is_public'    => 'boolean',
     ];
 
+    protected static function booted(): void
+    {
+        static::saving(function (self $layer): void {
+            if (blank($layer->workspace)) {
+                $layer->workspace = config('map.workspace', 'webgis');
+            }
+            if (blank($layer->datastore)) {
+                $layer->datastore = 'geodb_postgis';
+            }
+        });
+    }
+
     public function users()
     {
         return $this->belongsToMany(User::class)

@@ -29,11 +29,6 @@ class LatestLayersWidget extends BaseWidget
                     ->badge()
                     ->color('gray'),
 
-                Tables\Columns\TextColumn::make('workspace')
-                    ->label('Workspace')
-                    ->badge()
-                    ->color('blue'),
-
                 Tables\Columns\IconColumn::make('is_published')
                     ->label('Status')
                     ->boolean()
