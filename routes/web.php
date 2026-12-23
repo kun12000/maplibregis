@@ -11,15 +11,14 @@ Route::get('/', function () {
     return view('frontend.map');
 })->name('frontend.map');
 
-// MVT tiles (public, no auth, no session)
+// MVT tiles (akses per-layer dicek di controller; session disimpan controller untuk lepas lock)
 Route::get('/tiles/{layer}/{z}/{x}/{y}.pbf', [MvtController::class, 'tile'])
     ->where(['z' => '\d+', 'x' => '\d+', 'y' => '\d+'])
     ->withoutMiddleware([
         \Illuminate\View\Middleware\ShareErrorsFromSession::class,
         \Illuminate\Foundation\Http\Middleware\VerifyCsrfToken::class,
         \Illuminate\Foundation\Http\Middleware\ValidateCsrfToken::class,
-    ])
-    ->middleware(['throttle:300,1']);
+    ]);
 
 // Semua route yang butuh login + rate limiting
 Route::middleware(['auth', 'throttle:60,1'])->group(function () {
