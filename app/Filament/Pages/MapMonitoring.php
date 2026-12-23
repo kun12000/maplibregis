@@ -3,7 +3,6 @@
 namespace App\Filament\Pages;
 
 use Filament\Pages\Page;
-use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Cache;
 use App\Models\Layer;
@@ -19,99 +18,74 @@ class MapMonitoring extends Page
 
     public function getLayerOptions()
     {
-        $geoserverUrl = config('geoserver.url') . '/ows';
         $targetWorkspace = config('geoserver.workspace');
-        
-        return Cache::remember('geoserver_layers_filament_v2_' . $targetWorkspace, now()->addHours(2), function () use ($geoserverUrl, $targetWorkspace) {
+
+        return Cache::remember('map_monitor_layers_' . $targetWorkspace, now()->addHours(2), function () use ($targetWorkspace) {
             try {
-                $response = Http::get($geoserverUrl, [
-                    'service' => 'WMS', 
-                    'version' => '1.1.1', 
-                    'request' => 'GetCapabilities'
-                ]);
-                
-                if ($response->failed()) return [];
-
-                $xml = simplexml_load_string($response->body());
-                $dbLayers = Layer::where('is_published', true)->get()->keyBy('name');
-                $layers = [];
-
-                if (isset($xml->Capability->Layer->Layer)) {
-                    foreach ($xml->Capability->Layer->Layer as $layer) {
-                        $fullName = (string) $layer->Name;
-                        if (str_contains($fullName, $targetWorkspace . ':')) {
-                            $technicalName = str_replace($targetWorkspace . ':', '', $fullName);
-                            $title = $dbLayers->has($technicalName) ? $dbLayers->get($technicalName)->title : $technicalName;
-                            
-                            $layers[] = [
-                                'id' => $fullName,
-                                'name' => $technicalName,
-                                'title' => $title
-                            ];
-                        }
-                    }
-                }
-                return $layers;
+                return Layer::where('is_published', true)
+                    ->orderBy('name')
+                    ->get()
+                    ->map(fn ($ly) => [
+                        'id' => $ly->workspace . ':' . $ly->name,
+                        'name' => $ly->name,
+                        'title' => $ly->title ?? $ly->name,
+                    ])
+                    ->values()
+                    ->all();
             } catch (\Exception $e) {
                 return [];
             }
         });
     }
 
-    // FUNGSI YANG HILANG DAN HARUS ADA:
- // Di dalam class MapMonitoring
+    public function updateAttribute($layerId, $id, $column, $value)
+    {
+        $user = auth()->user();
 
-public function updateAttribute($layerId, $id, $column, $value)
-{
-    $user = auth()->user();
+        if (!$user->hasAnyRole(['super_admin', 'admin'])) {
+            Notification::make()
+                ->title('Akses Ditolak')
+                ->body('Anda tidak memiliki izin untuk mengubah data atribut.')
+                ->danger()
+                ->send();
 
-    // 1. PROTEKSI SERVER-SIDE (KEAMANAN UTAMA)
-    // Cek apakah user memiliki role yang diizinkan
-    if (!$user->hasAnyRole(['super_admin', 'admin'])) {
-        Notification::make()
-            ->title('Akses Ditolak')
-            ->body('Anda tidak memiliki izin untuk mengubah data atribut.')
-            ->danger()
-            ->send();
-            
-        return; // Hentikan eksekusi
+            return;
+        }
+
+        $tableName = $this->getValidTableName($layerId);
+        if (!$tableName) {
+            Notification::make()->title('Tabel tidak valid')->danger()->send();
+            return;
+        }
+
+        $allowedCols = DB::getSchemaBuilder()->getColumnListing($tableName);
+        if (!in_array($column, $allowedCols)) {
+            Notification::make()
+                ->title('Kolom Tidak Valid')
+                ->body("Kolom '{$column}' tidak ditemukan dalam tabel.")
+                ->danger()
+                ->send();
+            return;
+        }
+
+        $pk = DB::getSchemaBuilder()->hasColumn($tableName, 'gid') ? 'gid' : 'id';
+
+        try {
+            DB::table($tableName)->where($pk, $id)->update([$column => $value]);
+
+            Notification::make()
+                ->title('Berhasil')
+                ->body("Kolom {$column} berhasil diperbarui.")
+                ->success()
+                ->send();
+        } catch (\Exception $e) {
+            Notification::make()
+                ->title('Gagal Menyimpan')
+                ->body('Terjadi kesalahan saat memperbarui database.')
+                ->danger()
+                ->send();
+        }
     }
-
-    $tableName = $this->getValidTableName($layerId);
-    if (!$tableName) {
-        Notification::make()->title('Tabel tidak valid')->danger()->send();
-        return;
-    }
-
-    // Validasi whitelist kolom: pastikan kolom benar-benar ada di tabel
-    $allowedCols = DB::getSchemaBuilder()->getColumnListing($tableName);
-    if (!in_array($column, $allowedCols)) {
-        Notification::make()
-            ->title('Kolom Tidak Valid')
-            ->body("Kolom '{$column}' tidak ditemukan dalam tabel.")
-            ->danger()
-            ->send();
-        return;
-    }
-
-    $pk = DB::getSchemaBuilder()->hasColumn($tableName, 'gid') ? 'gid' : 'id';
-    
-    try {
-        DB::table($tableName)->where($pk, $id)->update([$column => $value]);
-        
-        Notification::make()
-            ->title('Berhasil')
-            ->body("Kolom {$column} berhasil diperbarui.")
-            ->success()
-            ->send();
-    } catch (\Exception $e) {
-        Notification::make()
-            ->title('Gagal Menyimpan')
-            ->body('Terjadi kesalahan saat memperbarui database.')
-            ->danger()
-            ->send();
-    }
-}
 
     public function getPointData($layerId, $lat, $lng)
     {
@@ -151,7 +125,7 @@ public function updateAttribute($layerId, $id, $column, $value)
         if (!$tableName) return ['items' => [], 'total' => 0, 'lastPage' => 1];
 
         $perPage = 15;
-        
+
         try {
             $allColumns = DB::getSchemaBuilder()->getColumnListing($tableName);
             $columnsToSelect = array_filter($allColumns, fn($col) => !in_array(strtolower($col), ['geom', 'geometry', 'shape']));
@@ -183,7 +157,7 @@ public function updateAttribute($layerId, $id, $column, $value)
 
         $targetWorkspace = config('geoserver.workspace');
         $layerName = str_replace($targetWorkspace . ':', '', $layerId);
-        
+
         $layerAssignment = $user->layers()->where('name', $layerName)->first();
 
         if (!$layerAssignment) return [];
@@ -204,15 +178,16 @@ public function updateAttribute($layerId, $id, $column, $value)
         $user = auth()->user();
 
         if ($user->hasAnyRole(['super_admin', 'admin'])) {
-            $layers = Layer::where('is_published', true)->get();
+            $layers = Layer::where('is_published', true)->orderBy('name')->get();
         } else {
-            $layers = $user->layers()->where('is_published', true)->get();
+            $layers = $user->layers()->where('is_published', true)->orderBy('name')->get();
         }
 
         return [
             'basemaps' => Basemap::where('is_active', true)->get(),
             'serverLayers' => $layers->map(fn ($ly) => [
                 'id'    => $ly->workspace . ':' . $ly->name,
+                'name'  => $ly->name,
                 'title' => $ly->title,
             ]),
             'isAdmin' => $user->hasAnyRole(['super_admin', 'admin']),
@@ -224,7 +199,7 @@ public function updateAttribute($layerId, $id, $column, $value)
         if (!$layerId) return null;
         $targetWorkspace = config('geoserver.workspace');
         $tableName = str_replace($targetWorkspace . ':', '', $layerId);
-        $isValid = Layer::where('name', $tableName)->exists();
+        $isValid = Layer::where('name', $tableName)->where('is_published', true)->exists();
         return $isValid ? $tableName : null;
     }
 
@@ -232,12 +207,19 @@ public function updateAttribute($layerId, $id, $column, $value)
     {
         return [
             Action::make('refreshCache')
-                ->label('Refresh GeoServer')
+                ->label('Refresh Cache')
                 ->color('gray')
                 ->icon('heroicon-m-arrow-path')
                 ->action(function () {
                     $targetWorkspace = config('geoserver.workspace');
-                    Cache::forget('geoserver_layers_filament_v2_' . $targetWorkspace);
+                    Cache::forget('map_monitor_layers_' . $targetWorkspace);
+                    Cache::forget('map_monitor_layers');
+                    \App\Models\User::select('id')->each(function ($user) use ($targetWorkspace) {
+                        Cache::forget('geoserver_layers_frontend_' . $targetWorkspace . '_' . $user->id);
+                        Cache::forget('geoserver_layers_frontend_v2_' . $targetWorkspace . '_' . $user->id);
+                    });
+                    Cache::forget('geoserver_layers_frontend_' . $targetWorkspace . '_guest');
+                    Cache::forget('geoserver_layers_frontend_v2_' . $targetWorkspace . '_guest');
                     Notification::make()->title('Cache Diperbarui')->success()->send();
                 })
         ];

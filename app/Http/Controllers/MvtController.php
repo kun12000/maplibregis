@@ -29,7 +29,7 @@ class MvtController extends Controller
         }
 
         $tableName = $this->layerService->getTableName($layer);
-        $layerRow = $this->layerService->getLayerByName($tableName);
+        $layerRow = $this->layerService->getPublishedLayerByName($tableName);
         if (!$layerRow) {
             return $this->emptyTile();
         }

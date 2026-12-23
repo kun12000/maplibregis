@@ -103,7 +103,7 @@ class MapController extends Controller
         $validated = $request->validated();
 
         $tableName = $this->layerService->getTableName($validated['layerId']);
-        $layer = $this->layerService->getLayerByName($tableName);
+        $layer = $this->layerService->getPublishedLayerByName($tableName);
         if (!$layer) {
             return response()->json(['status' => 'error', 'message' => 'Layer tidak terdaftar.'], 404);
         }
@@ -265,7 +265,7 @@ class MapController extends Controller
         $cqlFilter = $request->query('cql_filter', '');
 
         $tableName = $this->layerService->getTableName($layerId);
-        $layer = $this->layerService->getLayerByName($tableName);
+        $layer = $this->layerService->getPublishedLayerByName($tableName);
 
         if (!$layer) {
             return response()->json(['cql_filter' => $cqlFilter]);
@@ -340,7 +340,7 @@ class MapController extends Controller
         $user      = auth()->user();
 
         $tableName = $this->layerService->getTableName($layerId);
-        $layer     = $this->layerService->getLayerByName($tableName);
+        $layer     = $this->layerService->getPublishedLayerByName($tableName);
 
         if (!$layer || !$this->userCanAccessLayer($layer, $user)) {
             return response()->json(['type' => 'FeatureCollection', 'features' => []], 200);
@@ -453,7 +453,7 @@ class MapController extends Controller
     {
         $layerId   = $request->query('layer', '');
         $tableName = $this->layerService->getTableName($layerId);
-        $layer     = $this->layerService->getLayerByName($tableName);
+        $layer     = $this->layerService->getPublishedLayerByName($tableName);
 
         if (!$layer) {
             return response()->json(['error' => 'Layer not found'], 404);

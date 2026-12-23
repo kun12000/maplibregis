@@ -70,7 +70,7 @@ class LayerResource extends Resource
                             ->label('Layer Publik (dapat dilihat tanpa login)')
                             ->helperText('Jika aktif, layer ini muncul di peta untuk pengunjung yang belum login.')
                             ->default(false),
-                    ]),
+                    ])
             ]);
     }
 
@@ -96,7 +96,7 @@ class LayerResource extends Resource
                     ->color('gray'),
 
                 Tables\Columns\IconColumn::make('is_published')
-                    ->label('Status GeoServer')
+                    ->label('Status')
                     ->boolean()
                     ->trueIcon('heroicon-o-check-circle')
                     ->falseIcon('heroicon-o-x-circle'),
@@ -113,13 +113,13 @@ class LayerResource extends Resource
                 Tables\Actions\EditAction::make(),
 
                 Tables\Actions\Action::make('publish')
-                    ->label('Publish WMS')
+                    ->label('Publish')
                     ->icon('heroicon-o-cloud-arrow-up')
                     ->color('success')
                     ->requiresConfirmation()
                     ->visible(fn () => auth()->user()->hasRole('super_admin'))
                     ->hidden(fn (Layer $record) => $record->is_published)
-                    ->action(fn (Layer $record) => static::publishToGeoserver($record)),
+                    ->action(fn (Layer $record) => static::setPublished($record, true)),
 
                 Tables\Actions\Action::make('unpublish')
                     ->label('Unpublish')
@@ -128,7 +128,7 @@ class LayerResource extends Resource
                     ->requiresConfirmation()
                     ->visible(fn () => auth()->user()->hasRole('super_admin'))
                     ->hidden(fn (Layer $record) => ! $record->is_published)
-                    ->action(fn (Layer $record) => static::unpublishFromGeoserver($record)),
+                    ->action(fn (Layer $record) => static::setPublished($record, false)),
             ])
             ->bulkActions([
                 Tables\Actions\BulkActionGroup::make([
@@ -146,65 +146,38 @@ class LayerResource extends Resource
         ];
     }
 
-    // ─── Private Helpers ──────────────────────────────────────────────────────
+    // â”€â”€â”€ Private Helpers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
-    private static function geoserverConfig(): array
+    private static function setPublished(Layer $record, bool $published): void
     {
-        return [
-            'url'  => config('geoserver.url', 'http://localhost:8080/geoserver'),
-            'user' => config('geoserver.user', 'admin'),
-            'pass' => config('geoserver.pass', 'geoserver'),
+        $record->update(['is_published' => $published]);
+        static::clearLayerCaches($record);
+
+        Notification::make()
+            ->title($published ? 'Layer dipublish' : 'Layer di-unpublish')
+            ->success()
+            ->send();
+    }
+
+    private static function clearLayerCaches(Layer $record): void
+    {
+        $workspace = $record->workspace ?? config('geoserver.workspace', 'webgis');
+        $bases = [
+            'geoserver_layers_frontend_' . $workspace,
+            'geoserver_layers_frontend_v2_' . $workspace,
+            'geoserver_layers_filament_v2_' . $workspace,
+            'geoserver_layers_filament_' . $workspace,
         ];
-    }
 
-    private static function publishToGeoserver(Layer $record): void
-    {
-        ['url' => $url, 'user' => $user, 'pass' => $pass] = static::geoserverConfig();
-        $endpoint = "{$url}/rest/workspaces/{$record->workspace}/datastores/{$record->datastore}/featuretypes?recalculate=attributes";
-
-        try {
-            $response = Http::timeout(10)
-                ->withBasicAuth($user, $pass)
-                ->asJson()
-                ->post($endpoint, [
-                    'featureType' => [
-                        'name'             => $record->name,
-                        'nativeName'       => $record->name,
-                        'title'            => $record->title,
-                        'abstract'         => $record->abstract,
-                        'enabled'          => true,
-                        'srs'              => 'EPSG:4326',
-                        'projectionPolicy' => 'FORCE_DECLARED',
-                    ],
-                ]);
-
-            if ($response->status() === 201 || $response->successful() || str_contains($response->body(), 'already exists')) {
-                $record->update(['is_published' => true]);
-                Cache::forget('geoserver_layers_frontend_' . $record->workspace);
-                Cache::forget('map_monitor_layers');
-                Notification::make()->title('Berhasil!')->success()->send();
-            }
-        } catch (\Exception $e) {
-            Notification::make()->title('Gagal publish')->body($e->getMessage())->danger()->send();
+        foreach ($bases as $base) {
+            Cache::forget($base . '_guest');
+            \App\Models\User::select('id')->each(function ($user) use ($base) {
+                Cache::forget($base . '_' . $user->id);
+            });
+            Cache::forget($base);
         }
-    }
 
-    private static function unpublishFromGeoserver(Layer $record): void
-    {
-        ['url' => $url, 'user' => $user, 'pass' => $pass] = static::geoserverConfig();
-        $endpoint = "{$url}/rest/workspaces/{$record->workspace}/datastores/{$record->datastore}/featuretypes/{$record->name}?recurse=true";
-
-        try {
-            $response = Http::timeout(10)->withBasicAuth($user, $pass)->delete($endpoint);
-
-            if ($response->successful() || $response->status() === 404) {
-                $record->update(['is_published' => false]);
-                Cache::forget('geoserver_layers_frontend_' . $record->workspace);
-                Cache::forget('map_monitor_layers');
-                Notification::make()->title('Berhasil Dihapus')->success()->send();
-            }
-        } catch (\Exception $e) {
-            Notification::make()->title('Gagal unpublish')->body($e->getMessage())->danger()->send();
-        }
+        Cache::forget('map_monitor_layers');
+        \App\Http\Controllers\MvtController::bustTileCache($record->name);
     }
 }

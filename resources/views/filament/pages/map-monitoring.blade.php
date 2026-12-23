@@ -2,16 +2,14 @@
     <div x-data="{
         map: null,
         currentBasemap: null,
-        currentWms: null,
+        currentLayerIds: [],
+        currentSourceId: null,
         dbBasemaps: @js($basemaps),
         availableLayers: @js($serverLayers),
-    
-        geoServerUrl: '{{ config('geoserver.url') }}',
-        geoWorkspace: '{{ config('geoserver.workspace') }}',
-    
+
         selectedBasemapId: '',
         layerId: '',
-    
+
         tableData: [],
         columns: [],
         currentPage: 1,
@@ -21,10 +19,9 @@
         isLoading: false,
         showResetButton: false,
         searchTimeout: null,
-    
+
         selectedId: null,
-        selectionMarker: null,
-    
+
         init() {
             this.$nextTick(() => {
                 this.initMap();
@@ -41,71 +38,114 @@
                 }, 500);
             });
         },
-    
+
         initMap() {
             if (this.map) return;
-            this.map = L.map('map-container').setView([-2.5489, 118.0149], 5);
-            this.updateBasemap();
-    
-            this.map.on('click', async (e) => {
-                this.isLoading = true;
-                const clickLat = e.latlng.lat;
-                const clickLng = e.latlng.lng;
-    
-                const data = await @this.getPointData(this.layerId, clickLat, clickLng);
-    
-                if (data) {
-                    this.tableData = [data];
-                    this.totalData = 1;
-                    this.lastPage = 1;
-                    this.showResetButton = true;
-                    this.columns = Object.keys(data).filter(c => !['lat', 'lng', 'geom', 'geometry', 'shape', 'min_lat', 'min_lng', 'max_lat', 'max_lng'].includes(c.toLowerCase()));
-    
-                    this.showPopup(clickLat, clickLng, data);
-                }
-                this.isLoading = false;
+            const firstBm = this.dbBasemaps[0];
+            this.selectedBasemapId = firstBm ? firstBm.id : '';
+            const style = {
+                version: 8,
+                sources: {},
+                layers: [{ id: 'background', type: 'background', paint: { 'background-color': '#0f172a' } }]
+            };
+            if (firstBm && firstBm.url) {
+                style.sources.base = { type: 'raster', tiles: [firstBm.url.replace('{s}', 'a').replace('{r}', '')], tileSize: 256 };
+                style.layers.push({ id: 'base', type: 'raster', source: 'base' });
+            }
+
+            this.map = new maplibregl.Map({
+                container: 'map-container',
+                style: style,
+                center: [118.0149, -2.5489],
+                zoom: 5,
             });
-    
-            this.map.on('popupclose', () => { this.clearHighlight(); });
+
+            this.map.on('click', async (e) => {
+                if (!this.layerId) return;
+                this.isLoading = true;
+                const clickLat = e.lngLat.lat;
+                const clickLng = e.lngLat.lng;
+
+                try {
+                    const data = await @this.getPointData(this.layerId, clickLat, clickLng);
+                    if (data) {
+                        this.tableData = [data];
+                        this.totalData = 1;
+                        this.lastPage = 1;
+                        this.showResetButton = true;
+                        this.columns = Object.keys(data).filter(c => !['lat', 'lng', 'geom', 'geometry', 'shape', 'min_lat', 'min_lng', 'max_lat', 'max_lng'].includes(c.toLowerCase()));
+                        this.showPopup(clickLng, clickLat, data);
+                    }
+                } finally {
+                    this.isLoading = false;
+                }
+            });
         },
-    
+
         clearHighlight() {
             this.selectedId = null;
-            if (this.selectionMarker) {
-                this.map.removeLayer(this.selectionMarker);
-                this.selectionMarker = null;
+            if (this.map && this.map.getSource('mon-highlight')) {
+                this.map.getSource('mon-highlight').setData({ type: 'FeatureCollection', features: [] });
             }
         },
-    
+
         updateBasemap() {
             if (!this.map) return;
-            if (this.currentBasemap) this.map.removeLayer(this.currentBasemap);
-            let selected = this.dbBasemaps.find(b => String(b.id) === String(this.selectedBasemapId)) || this.dbBasemaps[0];
-            if (selected) this.currentBasemap = L.tileLayer(selected.url, { zIndex: 1 }).addTo(this.map);
+            const selected = this.dbBasemaps.find(b => String(b.id) === String(this.selectedBasemapId)) || this.dbBasemaps[0];
+            if (!selected) return;
+            const url = selected.url.replace('{s}', 'a').replace('{r}', '');
+            if (this.map.getSource('base')) {
+                this.map.getSource('base').setTiles([url]);
+            } else {
+                this.map.addSource('base', { type: 'raster', tiles: [url], tileSize: 256 });
+                this.map.addLayer({ id: 'base', type: 'raster', source: 'base' }, this.map.getLayer('background') ? undefined : undefined);
+            }
         },
-    
+
         async loadLayer() {
             if (!this.map || !this.layerId) return;
-            if (this.currentWms) this.map.removeLayer(this.currentWms);
-    
-            // Menggabungkan URL menggunakan state yang sudah didaftarkan di atas
-            const wmsUrl = `${this.geoServerUrl}/${this.geoWorkspace}/ows`;
-    
-            // Masukkan ke dalam Leaflet
-            this.currentWms = L.tileLayer.wms(wmsUrl, {
-                layers: this.layerId,
-                format: 'image/png',
-                transparent: true,
-                version: '1.1.1',
-                zIndex: 10
-            }).addTo(this.map);
-    
+            await new Promise((resolve) => {
+                if (this.map.loaded()) resolve();
+                else this.map.once('idle', resolve);
+            });
+
+            this.clearHighlight();
             this.showResetButton = false;
             this.currentPage = 1;
-            this.clearHighlight();
+
+            const layer = this.availableLayers.find(l => l.id === this.layerId);
+            const name = layer ? layer.name : String(this.layerId).split(':').pop();
+
+            if (this.currentSourceId && this.map.getSource(this.currentSourceId)) {
+                this.map.removeSource(this.currentSourceId);
+            }
+            this.currentLayerIds.forEach(id => { if (this.map.getLayer(id)) this.map.removeLayer(id); });
+            this.currentLayerIds = [];
+
+            const sourceId = 'mon-src-' + name;
+            this.currentSourceId = sourceId;
+            const tilesUrl = window.location.origin + `/tiles/${encodeURIComponent(name)}/{z}/{x}/{y}.pbf`;
+
+            this.map.addSource(sourceId, { type: 'vector', tiles: [tilesUrl], minzoom: 0, maxzoom: 14 });
+
+            const lineId = 'mon-ln-' + name;
+            const fillId = 'mon-fl-' + name;
+            const pointId = 'mon-pt-' + name;
+            this.currentLayerIds = [fillId, lineId, pointId];
+
+            this.map.addLayer({ id: fillId, type: 'fill', source: sourceId, 'source-layer': name, filter: ['any', ['==', ['geometry-type'], 'Polygon'], ['==', ['geometry-type'], 'MultiPolygon']], paint: { 'fill-color': '#38bdf8', 'fill-opacity': 0.25 } });
+            this.map.addLayer({ id: lineId, type: 'line', source: sourceId, 'source-layer': name, filter: ['any', ['==', ['geometry-type'], 'LineString'], ['==', ['geometry-type'], 'MultiLineString'], ['==', ['geometry-type'], 'Polygon'], ['==', ['geometry-type'], 'MultiPolygon']], paint: { 'line-color': '#38bdf8', 'line-width': ['interpolate', ['linear'], ['zoom'], 5, 1, 12, 2, 18, 4] } });
+            this.map.addLayer({ id: pointId, type: 'circle', source: sourceId, 'source-layer': name, filter: ['any', ['==', ['geometry-type'], 'Point'], ['==', ['geometry-type'], 'MultiPoint']], paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 5, 3, 12, 5, 18, 8], 'circle-color': '#38bdf8', 'circle-stroke-color': '#0f172a', 'circle-stroke-width': 1.2 } });
+
+            if (!this.map.getSource('mon-highlight')) {
+                this.map.addSource('mon-highlight', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+                this.map.addLayer({ id: 'mon-highlight-circle', type: 'circle', source: 'mon-highlight', paint: { 'circle-radius': 8, 'circle-color': '#fbbf24', 'circle-stroke-color': '#b45309', 'circle-stroke-width': 3, 'circle-opacity': 0.8 } });
+                this.map.addLayer({ id: 'mon-highlight-line', type: 'line', source: 'mon-highlight', filter: ['any', ['==', ['geometry-type'], 'LineString'], ['==', ['geometry-type'], 'MultiLineString']], paint: { 'line-color': '#fbbf24', 'line-width': 3 } });
+            }
+
             await this.fetchTable();
         },
-    
+
         async fetchTable() {
             this.isLoading = true;
             try {
@@ -116,83 +156,79 @@
                     this.lastPage = res.lastPage;
                     if (this.tableData.length > 0) {
                         this.columns = Object.keys(this.tableData[0]).filter(c => !['lat', 'lng', 'geom', 'geometry', 'shape', 'min_lat', 'min_lng', 'max_lat', 'max_lng'].includes(c.toLowerCase()));
+                    } else {
+                        this.columns = [];
                     }
                 }
             } catch (error) { console.error(error); } finally { this.isLoading = false; }
         },
-    
+
         async focusOnMap(row) {
             const id = row.gid || row.id;
             if (!id) return;
-    
+
             this.selectedId = id;
             this.isLoading = true;
-    
+
             try {
                 const data = await @this.getPointDataById(this.layerId, id);
-    
+
                 if (data && data.lat && data.lng) {
-                    this.showPopup(data.lat, data.lng, data);
-    
+                    this.showPopup(data.lng, data.lat, data);
+
                     if (data.min_lat !== undefined && data.max_lat !== undefined && data.min_lat !== data.max_lat) {
-                        const bounds = [
-                            [data.min_lat, data.min_lng],
-                            [data.max_lat, data.max_lng]
-                        ];
-                        this.map.fitBounds(bounds, { padding: [50, 50], maxZoom: 15 });
+                        this.map.fitBounds(
+                            [[data.min_lng, data.min_lat], [data.max_lng, data.max_lat]],
+                            { padding: 50, maxZoom: 15 }
+                        );
                     } else {
-                        this.map.flyTo([data.lat, data.lng], 16, { animate: true, duration: 1 });
+                        this.map.flyTo({ center: [data.lng, data.lat], zoom: 15 });
                     }
                 }
             } finally {
                 this.isLoading = false;
             }
         },
-    
-        showPopup(lat, lng, data) {
+
+        showPopup(lng, lat, data) {
             this.selectedId = data.gid || data.id;
-    
-            if (this.selectionMarker) {
-                this.map.removeLayer(this.selectionMarker);
+
+            if (this.map && this.map.getSource('mon-highlight')) {
+                this.map.getSource('mon-highlight').setData({
+                    type: 'FeatureCollection',
+                    features: [{
+                        type: 'Feature',
+                        geometry: { type: 'Point', coordinates: [lng, lat] },
+                        properties: {}
+                    }]
+                });
             }
-    
-            // 1. Buat Marker Lingkaran
-            this.selectionMarker = L.circleMarker([lat, lng], {
-                radius: 8, // Diperkecil sedikit agar presisi
-                fillColor: '#fbbf24',
-                color: '#b45309',
-                weight: 3,
-                opacity: 1,
-                fillOpacity: 0.8
-            }).addTo(this.map);
-    
-            // 2. Siapkan Konten HTML Popup
+
             const infoRows = Object.keys(data)
                 .filter(key => !['lat', 'lng', 'geom', 'geometry', 'shape', 'min_lat', 'min_lng', 'max_lat', 'max_lng'].includes(key.toLowerCase()))
                 .map(key => `
-                                                                                                <div style='display: flex; border-bottom: 1px solid #f3f4f6; padding: 4px 0;'>
-                                                                                                    <span style='font-weight: bold; color: #6b7280; width: 90px; font-size: 10px; text-transform: uppercase;'>${key}</span>
-                                                                                                    <span style='color: #1f2937; font-size: 10px; flex: 1; word-break: break-all;'>: ${data[key] || '-'}</span>
-                                                                                                </div>`).join('');
-    
+                    <div style='display: flex; border-bottom: 1px solid #f3f4f6; padding: 4px 0;'>
+                        <span style='font-weight: bold; color: #6b7280; width: 90px; font-size: 10px; text-transform: uppercase;'>${key}</span>
+                        <span style='color: #1f2937; font-size: 10px; flex: 1; word-break: break-all;'>: ${data[key] ?? '-'}</span>
+                    </div>`).join('');
+
             const popupHtml = `
-                                                                                            <div style='width: 250px; font-family: sans-serif;'>
-                                                                                                <div style='background: #0284c7; color: white; padding: 6px 10px; font-size: 11px; font-weight: bold; border-radius: 4px 4px 0 0; margin: -1px -1px 5px -1px;'>
-                                                                                                    Informasi Detail
-                                                                                                </div>
-                                                                                                <div style='max-height: 180px; overflow-y: auto; padding-right: 5px; scrollbar-width: thin;'>
-                                                                                                    ${infoRows}
-                                                                                                </div>
-                                                                                            </div>
-                                                                                        `;
-    
-            // 3. Bind popup langsung ke markernya
-            this.selectionMarker.bindPopup(popupHtml, {
-                offset: [0, -5],
-                autoPanPadding: [50, 50]
-            }).openPopup();
+                <div style='width: 250px; font-family: sans-serif;'>
+                    <div style='background: #0284c7; color: white; padding: 6px 10px; font-size: 11px; font-weight: bold; border-radius: 4px 4px 0 0; margin: -1px -1px 5px -1px;'>
+                        Informasi Detail
+                    </div>
+                    <div style='max-height: 180px; overflow-y: auto; padding-right: 5px; scrollbar-width: thin;'>
+                        ${infoRows}
+                    </div>
+                </div>
+            `;
+
+            new maplibregl.Popup({ offset: 12 })
+                .setLngLat([lng, lat])
+                .setHTML(popupHtml)
+                .addTo(this.map);
         },
-    
+
         async resetTable() {
             this.showResetButton = false;
             this.searchQuery = '';
@@ -203,9 +239,8 @@
         }
     }" class="space-y-4">
 
-        {{-- Assets --}}
-        <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
-        <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+        <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.6.0/dist/maplibre-gl.css" />
+        <script src="https://unpkg.com/maplibre-gl@5.6.0/dist/maplibre-gl.js"></script>
 
         <div class="grid grid-cols-1 lg:grid-cols-4 gap-4">
             {{-- Sidebar --}}
@@ -245,7 +280,7 @@
             <div class="lg:col-span-3">
                 <div class="bg-black p-1 rounded-xl border border-gray-600 shadow-sm dark:bg-gray-900" wire:ignore>
                     <div id="map-container"
-                        style="height: 400px; width: 100%; border-radius: 10px; cursor: crosshair; z-index: 1;"></div>
+                        style="height: 400px; width: 100%; border-radius: 10px; z-index: 1;"></div>
                 </div>
             </div>
         </div>

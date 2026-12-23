@@ -128,6 +128,22 @@ class MapSidebarTest extends TestCase
         $this->assertSame(['publik_a'], $names);
     }
 
+    public function test_unpublished_layer_is_hidden(): void
+    {
+        $this->makeLayer('publik_a', true);
+        $unpub = $this->makeLayer('publik_b', true);
+        $unpub->update(['is_published' => false]);
+        $this->markGeometry('publik_a');
+        $this->markGeometry('publik_b');
+
+        auth()->logout();
+        $c = app(MapSidebar::class);
+        $c->mount();
+        $names = collect($c->layers)->pluck('name')->all();
+
+        $this->assertSame(['publik_a'], $names);
+    }
+
     public function test_layer_shape_is_preserved(): void
     {
         $l = $this->makeLayer('publik_a', true);

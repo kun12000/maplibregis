@@ -64,12 +64,12 @@ class MapSidebar extends Component
         return Cache::remember($cacheKey, now()->addHours(2), function () use ($user) {
             try {
                 if (!$user) {
-                    $dbLayers = Layer::where('is_public', true)->orderBy('name')->get()->keyBy('name');
+                    $dbLayers = Layer::where('is_public', true)->where('is_published', true)->orderBy('name')->get()->keyBy('name');
                 } else {
                     if ($user->hasAnyRole(['super_admin', 'admin'])) {
-                        $dbLayers = Layer::orderBy('name')->get()->keyBy('name');
+                        $dbLayers = Layer::where('is_published', true)->orderBy('name')->get()->keyBy('name');
                     } else {
-                        $dbLayers = $user->layers()->orderBy('name')->get()->keyBy('name');
+                        $dbLayers = $user->layers()->where('is_published', true)->orderBy('name')->get()->keyBy('name');
                     }
                 }
 

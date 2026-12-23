@@ -26,9 +26,14 @@ class MapLayerService
         return Layer::where('name', $tableName)->first();
     }
 
+    public function getPublishedLayerByName(string $tableName)
+    {
+        return Layer::where('name', $tableName)->where('is_published', true)->first();
+    }
+
     public function getAllowedColumns(string $tableName, $user): ?array
     {
-        $layer = $this->getLayerByName($tableName);
+        $layer = $this->getPublishedLayerByName($tableName);
         if (!$layer) return null;
 
         if (!$user) {
