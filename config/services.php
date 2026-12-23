@@ -34,11 +34,5 @@ return [
             'channel' => env('SLACK_BOT_USER_DEFAULT_CHANNEL'),
         ],
     ],
-    
-    'geoserver' => [
-    'url' => env('GEOSERVER_URL'),
-    'username' => env('GEOSERVER_USERNAME'),
-    'password' => env('GEOSERVER_PASSWORD'),
-],
 
 ];

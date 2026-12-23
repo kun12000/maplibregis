@@ -14,11 +14,11 @@ return new class extends Migration
             $table->string('name')->unique(); 
             // Nama yang akan tampil di web / sidebar (misal: Jaringan Jalan Utama)
             $table->string('title'); 
-            // Workspace GeoServer (default: webgis)
+            // Workspace peta (default: webgis)
             $table->string('workspace')->default('webgis'); 
-            // Nama DataStore PostGIS di GeoServer Anda
+            // Nama datastore PostGIS
             $table->string('datastore'); 
-            // Status apakah layer ini sudah dipublish ke GeoServer atau belum
+            // Status publish layer
             $table->boolean('is_published')->default(false); 
             $table->text('abstract')->nullable();
             $table->timestamps();

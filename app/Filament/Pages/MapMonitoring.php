@@ -18,7 +18,7 @@ class MapMonitoring extends Page
 
     public function getLayerOptions()
     {
-        $targetWorkspace = config('geoserver.workspace');
+        $targetWorkspace = config('map.workspace', 'webgis');
 
         return Cache::remember('map_monitor_layers_' . $targetWorkspace, now()->addHours(2), function () use ($targetWorkspace) {
             try {
@@ -155,7 +155,7 @@ class MapMonitoring extends Page
         $user = auth()->user();
         if ($user->hasAnyRole(['super_admin', 'admin'])) return $data;
 
-        $targetWorkspace = config('geoserver.workspace');
+        $targetWorkspace = config('map.workspace', 'webgis');
         $layerName = str_replace($targetWorkspace . ':', '', $layerId);
 
         $layerAssignment = $user->layers()->where('name', $layerName)->first();
@@ -197,7 +197,7 @@ class MapMonitoring extends Page
     private function getValidTableName($layerId)
     {
         if (!$layerId) return null;
-        $targetWorkspace = config('geoserver.workspace');
+        $targetWorkspace = config('map.workspace', 'webgis');
         $tableName = str_replace($targetWorkspace . ':', '', $layerId);
         $isValid = Layer::where('name', $tableName)->where('is_published', true)->exists();
         return $isValid ? $tableName : null;
@@ -211,15 +211,15 @@ class MapMonitoring extends Page
                 ->color('gray')
                 ->icon('heroicon-m-arrow-path')
                 ->action(function () {
-                    $targetWorkspace = config('geoserver.workspace');
+                    $targetWorkspace = config('map.workspace', 'webgis');
                     Cache::forget('map_monitor_layers_' . $targetWorkspace);
                     Cache::forget('map_monitor_layers');
                     \App\Models\User::select('id')->each(function ($user) use ($targetWorkspace) {
-                        Cache::forget('geoserver_layers_frontend_' . $targetWorkspace . '_' . $user->id);
-                        Cache::forget('geoserver_layers_frontend_v2_' . $targetWorkspace . '_' . $user->id);
+                        Cache::forget('map_layers_' . $targetWorkspace . '_' . $user->id);
+                        Cache::forget('map_layers_v2_' . $targetWorkspace . '_' . $user->id);
                     });
-                    Cache::forget('geoserver_layers_frontend_' . $targetWorkspace . '_guest');
-                    Cache::forget('geoserver_layers_frontend_v2_' . $targetWorkspace . '_guest');
+                    Cache::forget('map_layers_' . $targetWorkspace . '_guest');
+                    Cache::forget('map_layers_v2_' . $targetWorkspace . '_guest');
                     Notification::make()->title('Cache Diperbarui')->success()->send();
                 })
         ];

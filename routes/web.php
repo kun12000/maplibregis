@@ -32,7 +32,7 @@ Route::get('/api/active-layers', function () {
     Route::get('/api/map/export-geojson', [MapController::class, 'exportGeoJson'])->name('map.api.export-geojson');
     Route::get('/api/map/normalize-cql',  [MapController::class, 'normalizeCql'])->name('map.api.normalize-cql');
 
-    // Proxy GeoServer â€” mencegah eksposur URL GeoServer ke browser
+    // API peta (auth + rate limit)
     Route::get('/api/map/identify',       [MapController::class, 'proxyIdentify'])->name('map.api.identify');
     Route::get('/api/map/get-feature',    [MapController::class, 'proxyGetFeature'])->name('map.api.get-feature');
     Route::get('/api/map/layer-bounds',   [MapController::class, 'getLayerBounds'])->name('map.api.layer-bounds');

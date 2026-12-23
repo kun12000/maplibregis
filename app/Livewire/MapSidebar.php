@@ -13,7 +13,6 @@ use App\Models\Layer;
 class MapSidebar extends Component
 {
     public $targetWorkspace;
-    public $geoserverUrl;
 
     /**
      * Inisialisasi komponen
@@ -21,11 +20,7 @@ class MapSidebar extends Component
     public function mount()
     {
         // Selalu prioritaskan config() agar aman saat config:cache dijalankan
-        $this->targetWorkspace = config('geoserver.workspace', 'webgis');
-        
-        // Membangun base URL GeoServer secara bersih
-        $baseUrl = rtrim(config('geoserver.url', 'http://localhost:8080/geoserver'), '/');
-        $this->geoserverUrl = $baseUrl . '/ows';
+        $this->targetWorkspace = config('map.workspace', 'webgis');
     }
 
     /**
@@ -39,9 +34,9 @@ class MapSidebar extends Component
     }
 
     /**
-     * Status backend peta (PostGIS) - GeoServer tidak lagi dipakai untuk render.
+     * Status backend peta (PostGIS).
      */
-    public function getGeoserverOnlineProperty(): bool
+    public function getDatabaseOnlineProperty(): bool
     {
         try {
             return \Illuminate\Support\Facades\DB::connection()->getPdo() ? true : false;
@@ -59,7 +54,7 @@ class MapSidebar extends Component
         $user = auth()->user();
 
         $userId = auth()->id() ?? 'guest';
-        $cacheKey = 'geoserver_layers_frontend_v2_' . $this->targetWorkspace . '_' . $userId;
+        $cacheKey = 'map_layers_v2_' . $this->targetWorkspace . '_' . $userId;
 
         return Cache::remember($cacheKey, now()->addHours(2), function () use ($user) {
             try {
@@ -124,7 +119,7 @@ class MapSidebar extends Component
         return view('livewire.map-sidebar', [
             'serverLayers' => $this->layers,
             'basemapGallery' => $this->basemaps,
-            'geoserverOnline' => $this->geoserverOnline,
+            'databaseOnline' => $this->databaseOnline,
         ]);
     }
 }

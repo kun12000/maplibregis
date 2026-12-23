@@ -257,7 +257,7 @@ class MapController extends Controller
 
     /**
      * API: Menormalisasi CQL Filter agar nama kolom sesuai dengan database (case-insensitive)
-     * Digunakan oleh frontend sebelum mengirim CQL ke GeoServer WMS.
+     * Menormalisasi nama kolom CQL agar case-insensitive sesuai skema tabel.
      */
     public function normalizeCql(Request $request)
     {
@@ -283,9 +283,7 @@ class MapController extends Controller
     }
 
 
-    /**
-     * Proxy: GetFeatureInfo dari GeoServer (Identifikasi fitur klik peta)
-     * Mencegah eksposur URL GeoServer langsung ke browser.
+    /**     * Identifikasi fitur terdekat dari PostGIS (klik peta).
      */
     public function proxyIdentify(Request $request)
     {

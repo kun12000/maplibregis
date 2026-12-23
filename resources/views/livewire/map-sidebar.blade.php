@@ -493,16 +493,16 @@
                 <div
                     class="w-8 h-8 rounded-lg bg-[#0f172a] flex items-center justify-center text-white font-bold text-[10px]">
                     GS</div>
-                <div class="absolute -top-1 -right-1 w-3 h-3 {{ $geoserverOnline ? 'bg-emerald-500' : 'bg-red-500' }} border-2 border-white rounded-full"></div>
+                <div class="absolute -top-1 -right-1 w-3 h-3 {{ $databaseOnline ? 'bg-emerald-500' : 'bg-red-500' }} border-2 border-white rounded-full"></div>
             </div>
 
             <div class="min-w-0 flex-1">
-                <p class="text-[11px] font-black text-slate-800 truncate uppercase tracking-tighter">GeoServer Status
+                <p class="text-[11px] font-black text-slate-800 truncate uppercase tracking-tighter">PostGIS Status
                 </p>
                 <div class="flex items-center gap-1">
-                    <div class="w-1 h-1 rounded-full {{ $geoserverOnline ? 'bg-emerald-500' : 'bg-red-500' }} animate-pulse"></div>
-                    <p class="text-[9px] {{ $geoserverOnline ? 'text-emerald-600' : 'text-red-600' }} font-bold uppercase">
-                        {{ $geoserverOnline ? 'Service Online' : 'Service Offline' }}
+                    <div class="w-1 h-1 rounded-full {{ $databaseOnline ? 'bg-emerald-500' : 'bg-red-500' }} animate-pulse"></div>
+                    <p class="text-[9px] {{ $databaseOnline ? 'text-emerald-600' : 'text-red-600' }} font-bold uppercase">
+                        {{ $databaseOnline ? 'Database Online' : 'Database Offline' }}
                     </p>
                 </div>
             </div>
@@ -543,7 +543,7 @@
                 </button>
                 <div>
                     <h2 class="text-sm font-bold uppercase tracking-tighter">Tambah Data</h2>
-                    <p class="text-[9px] text-slate-400 font-bold uppercase tracking-widest">Katalog Layer GeoServer</p>
+                    <p class="text-[9px] text-slate-400 font-bold uppercase tracking-widest">Katalog Layer</p>
                 </div>
             </div>
         </div>

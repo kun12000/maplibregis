@@ -12,8 +12,8 @@ class LayerObserver
      * Hapus seluruh cache frontend yang terkait layer ini.
      *
      * MapSidebar menyimpan cache dengan key:
-     *   geoserver_layers_frontend_{workspace}_{userId}
-     *   geoserver_layers_frontend_{workspace}_guest
+     *   map_layers_{workspace}_{userId}
+     *   map_layers_{workspace}_guest
      *
      * LayerObserver lama hanya menghapus key tanpa suffix userId,
      * sehingga cache per-user tidak pernah dibersihkan. Method ini
@@ -21,10 +21,10 @@ class LayerObserver
      */
     private function clearAllLayerCaches(Layer $layer): void
     {
-        $workspace = $layer->workspace ?? config('geoserver.workspace', 'webgis');
+        $workspace = $layer->workspace ?? config('map.workspace', 'webgis');
         $bases     = [
-            'geoserver_layers_frontend_' . $workspace,
-            'geoserver_layers_frontend_v2_' . $workspace,
+            'map_layers_' . $workspace,
+            'map_layers_v2_' . $workspace,
         ];
 
         foreach ($bases as $base) {

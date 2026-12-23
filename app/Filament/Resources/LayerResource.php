@@ -51,11 +51,11 @@ class LayerResource extends Resource
                             ->columnSpanFull(),
                     ])->columns(2),
 
-                Forms\Components\Section::make('Konfigurasi GeoServer')
+                Forms\Components\Section::make('Konfigurasi Layer')
                     ->schema([
                         Forms\Components\TextInput::make('workspace')
                             ->label('Workspace')
-                            ->default(config('geoserver.workspace', 'webgis'))
+                            ->default(config('map.workspace', 'webgis'))
                             ->required(),
 
                         Forms\Components\TextInput::make('datastore')
@@ -161,12 +161,12 @@ class LayerResource extends Resource
 
     private static function clearLayerCaches(Layer $record): void
     {
-        $workspace = $record->workspace ?? config('geoserver.workspace', 'webgis');
+        $workspace = $record->workspace ?? config('map.workspace', 'webgis');
         $bases = [
-            'geoserver_layers_frontend_' . $workspace,
-            'geoserver_layers_frontend_v2_' . $workspace,
-            'geoserver_layers_filament_v2_' . $workspace,
-            'geoserver_layers_filament_' . $workspace,
+            'map_layers_' . $workspace,
+            'map_layers_v2_' . $workspace,
+            'map_monitor_layers_v2_' . $workspace,
+            'map_monitor_layers_' . $workspace,
         ];
 
         foreach ($bases as $base) {

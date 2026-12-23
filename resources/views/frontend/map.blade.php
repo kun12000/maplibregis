@@ -593,7 +593,7 @@
                 },
 
                 _addMvtLayer(layer) {
-                    // MVT vector layer (no GeoServer)
+                    // MVT vector layer (PostGIS)
                     if (!this.map || !layer || !layer.id) return;
                     const add = () => {
                         try {
@@ -1039,7 +1039,7 @@
                 },
 
                 async identifyFeature(lngLat, layerId) {
-                    // Fallback identify: query DB-backed feature by point (no GeoServer)
+                    // Fallback identify: query DB-backed feature by point
                     try {
                         const url = `{{ route('map.api.identify') }}?layer=${encodeURIComponent(layerId)}&lng=${lngLat.lng}&lat=${lngLat.lat}`;
                         const res = await fetch(url, { headers: { 'Accept': 'application/json' } });

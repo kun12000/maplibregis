@@ -17,7 +17,7 @@ class MapLayerService
 
     public function getTableName(string $layerId): string
     {
-        $workspace = config('geoserver.workspace');
+        $workspace = config('map.workspace', 'webgis');
         return str_replace($workspace . ':', '', $layerId);
     }
 

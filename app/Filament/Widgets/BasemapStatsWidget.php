@@ -18,12 +18,12 @@ class BasemapStatsWidget extends BaseWidget
                 ->color('success'),
 
             Stat::make('Total Layer Published', Layer::where('is_published', true)->count())
-                ->description('Layer aktif di GeoServer')
+                ->description('Layer dipublish')
                 ->descriptionIcon('heroicon-m-check-circle')
                 ->color('success'),
 
             Stat::make('Total Layer unpublished', Layer::where('is_published', false)->count())
-                ->description('Belum aktif di GeoServer')
+                ->description('Belum dipublish')
                 ->descriptionIcon('heroicon-m-clock')
                 ->color('warning'),
         ];

@@ -41,7 +41,7 @@ class UpdateWfsRequest extends FormRequest
                 $value = $this->input('value');
 
                 // Validasi whitelist kolom: pastikan kolom benar-benar ada di tabel
-                $tableName = str_replace(config('geoserver.workspace') . ':', '', $this->input('layerId', ''));
+                $tableName = str_replace(config('map.workspace', 'webgis') . ':', '', $this->input('layerId', ''));
                 $validCols = Schema::getColumnListing($tableName);
 
                 if (!empty($validCols) && !in_array($this->input('column'), $validCols)) {

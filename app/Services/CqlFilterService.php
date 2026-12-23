@@ -126,7 +126,7 @@ class CqlFilterService
     }
 
     /**
-     * Menormalisasi string CQL untuk GeoServer WMS
+     * Menormalisasi string CQL untuk query layer
      */
     public function normalize(string $cqlFilter, array $dbColumns): string
     {
