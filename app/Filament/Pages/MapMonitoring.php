@@ -153,22 +153,15 @@ class MapMonitoring extends Page
     private function filterAttributes($layerId, $data)
     {
         $user = auth()->user();
-        if ($user->hasAnyRole(['super_admin', 'admin'])) return $data;
-
         $targetWorkspace = config('map.workspace', 'webgis');
         $layerName = str_replace($targetWorkspace . ':', '', $layerId);
+        $allowed = app(\App\Services\MapLayerService::class)->getAllowedColumns($layerName, $user);
 
-        $layerAssignment = $user->layers()->where('name', $layerName)->first();
-
-        if (!$layerAssignment) return [];
-
-        $allowed = $layerAssignment->pivot->allowed_columns;
-        if (is_string($allowed)) {
-            $allowed = json_decode($allowed, true);
-        }
+        if (!$allowed) return [];
+        if (in_array('*', $allowed, true)) return $data;
 
         $mandatoryColumns = ['id', 'gid', 'lat', 'lng', 'min_lat', 'min_lng', 'max_lat', 'max_lng'];
-        $finalAllowed = array_merge($allowed ?? [], $mandatoryColumns);
+        $finalAllowed = array_merge($allowed, $mandatoryColumns);
 
         return array_intersect_key($data, array_flip($finalAllowed));
     }
@@ -176,12 +169,13 @@ class MapMonitoring extends Page
     public function getViewData(): array
     {
         $user = auth()->user();
+        $layerService = app(\App\Services\MapLayerService::class);
+        $isAdmin = $user->hasAnyRole(['super_admin', 'admin']);
 
-        if ($user->hasAnyRole(['super_admin', 'admin'])) {
-            $layers = Layer::where('is_published', true)->orderBy('name')->get();
-        } else {
-            $layers = $user->layers()->where('is_published', true)->orderBy('name')->get();
-        }
+        $layers = Layer::where('is_published', true)
+            ->orderBy('name')
+            ->get()
+            ->filter(fn ($ly) => $layerService->userCanAccessLayer($ly, $user));
 
         return [
             'basemaps' => Basemap::where('is_active', true)->get(),
@@ -189,8 +183,8 @@ class MapMonitoring extends Page
                 'id'    => $ly->workspace . ':' . $ly->name,
                 'name'  => $ly->name,
                 'title' => $ly->title,
-            ]),
-            'isAdmin' => $user->hasAnyRole(['super_admin', 'admin']),
+            ])->values(),
+            'isAdmin' => $isAdmin,
         ];
     }
 
@@ -199,8 +193,13 @@ class MapMonitoring extends Page
         if (!$layerId) return null;
         $targetWorkspace = config('map.workspace', 'webgis');
         $tableName = str_replace($targetWorkspace . ':', '', $layerId);
-        $isValid = Layer::where('name', $tableName)->where('is_published', true)->exists();
-        return $isValid ? $tableName : null;
+        $layer = Layer::where('name', $tableName)->where('is_published', true)->first();
+        if (!$layer) return null;
+        $user = auth()->user();
+        if (!app(\App\Services\MapLayerService::class)->userCanAccessLayer($layer, $user)) {
+            return null;
+        }
+        return $tableName;
     }
 
     protected function getHeaderActions(): array

@@ -413,41 +413,14 @@ class MapController extends Controller
 
     private function userCanAccessLayer($layer, $user): bool
     {
-        if (!$layer || !$user) {
-            return false;
-        }
-        if ($user->hasAnyRole(['super_admin', 'admin'])) {
-            return true;
-        }
-        if ($layer->is_public) {
-            return true;
-        }
-
-        $inPivot = DB::table('layer_user')
-            ->where('user_id', $user->id)
-            ->where('layer_id', $layer->id)
-            ->exists();
-        if ($inPivot) {
-            return true;
-        }
-
-        $viewers = $layer->allowed_viewers ?? [];
-        if (is_string($viewers)) {
-            $decoded = json_decode($viewers, true);
-            $viewers = is_array($decoded) ? $decoded : [];
-        }
-        if (!is_array($viewers)) {
-            $viewers = [];
-        }
-
-        return in_array($user->id, $viewers) || in_array((string) $user->id, $viewers, true);
+        return $this->layerService->userCanAccessLayer($layer, $user);
     }
 
     /**
      * API: Mengambil bounding box (extent) layer dari PostGIS
      * Digunakan untuk fitur "Zoom to Layer" di frontend.
      */
-    public function getLayerBounds(Request $request)
+public function getLayerBounds(Request $request)
     {
         $layerId   = $request->query('layer', '');
         $tableName = $this->layerService->getTableName($layerId);

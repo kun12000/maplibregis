@@ -34,25 +34,39 @@ class MvtController extends Controller
             return $this->emptyTile();
         }
 
+        $user = auth()->user();
+        if (!$this->layerService->userCanAccessLayer($layerRow, $user)) {
+            return $this->emptyTile(false);
+        }
+
+        if ($request->hasSession()) {
+            $request->session()->save();
+        }
+
+        $isPublic = (bool) $layerRow->is_public;
         $cql = $request->query('cql_filter', '');
         $cacheKey = $this->tileCacheKey($tableName, $z, $x, $y, $cql);
         $cached = Cache::get($cacheKey);
         if (is_string($cached)) {
-            return $this->tileResponse($cached, 'HIT');
+            return $this->tileResponse($cached, 'HIT', $isPublic);
         }
 
-        $geomInfo = DB::selectOne(
-            "SELECT f_geometry_column FROM geometry_columns WHERE f_table_schema = 'public' AND f_table_name = ?",
-            [$tableName]
-        );
-        if (!$geomInfo) {
-            return $this->emptyTile();
+        try {
+            $geomInfo = DB::selectOne(
+                "SELECT f_geometry_column FROM geometry_columns WHERE f_table_schema = 'public' AND f_table_name = ?",
+                [$tableName]
+            );
+        } catch (\Exception $e) {
+            $geomInfo = null;
         }
-        $geomCol = $geomInfo->f_geometry_column;
+        $geomCol = $geomInfo ? $geomInfo->f_geometry_column : (Schema::hasColumn($tableName, 'geom') ? 'geom' : (Schema::hasColumn($tableName, 'geometry') ? 'geometry' : null));
+        if (!$geomCol) {
+            return $this->emptyTile($isPublic);
+        }
 
         $idCol = Schema::hasColumn($tableName, 'gid') ? 'gid' : (Schema::hasColumn($tableName, 'id') ? 'id' : null);
         if (!$idCol) {
-            return $this->emptyTile();
+            return $this->emptyTile($isPublic);
         }
 
         $filterQuery = DB::table($tableName);
@@ -90,12 +104,12 @@ class MvtController extends Controller
             }
         } catch (\Exception $e) {
             report($e);
-            return $this->emptyTile();
+            return $this->emptyTile($isPublic);
         }
 
         Cache::put($cacheKey, $mvt, now()->addHours(6));
 
-        return $this->tileResponse($mvt, 'MISS');
+        return $this->tileResponse($mvt, 'MISS', $isPublic);
     }
 
     protected function tileCacheKey(string $tableName, int $z, int $x, int $y, string $cql): string
@@ -117,18 +131,22 @@ class MvtController extends Controller
         Cache::forever($key, $version + 1);
     }
 
-    protected function tileResponse(string $mvt, string $cacheState)
+    protected function tileResponse(string $mvt, string $cacheState, bool $isPublic = true)
     {
+        $cacheControl = $isPublic ? 'public, max-age=300' : 'private, max-age=300';
+
         return response($mvt, 200)
             ->header('Content-Type', 'application/vnd.mapbox-vector-tile')
-            ->header('Cache-Control', 'public, max-age=300')
+            ->header('Cache-Control', $cacheControl)
             ->header('X-MVT-Cache', $cacheState);
     }
 
-    protected function emptyTile()
+    protected function emptyTile(bool $isPublic = true)
     {
+        $cacheControl = $isPublic ? 'public, max-age=60' : 'private, max-age=60';
+
         return response('', 200)
             ->header('Content-Type', 'application/vnd.mapbox-vector-tile')
-            ->header('Cache-Control', 'public, max-age=60');
+            ->header('Cache-Control', $cacheControl);
     }
 }

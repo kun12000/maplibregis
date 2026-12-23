@@ -31,6 +31,45 @@ class MapLayerService
         return Layer::where('name', $tableName)->where('is_published', true)->first();
     }
 
+    /**
+     * Aturan akses layer yang dipakai bersama oleh tile, get-feature, dan halaman admin.
+     * Admin/super_admin: semua layer. Selain itu: is_public, layer_user, atau allowed_viewers.
+     */
+    public function userCanAccessLayer($layer, $user): bool
+    {
+        if (!$layer) {
+            return false;
+        }
+        if ($user && $user->hasAnyRole(['super_admin', 'admin'])) {
+            return true;
+        }
+        if ($layer->is_public) {
+            return true;
+        }
+        if (!$user) {
+            return false;
+        }
+
+        $inPivot = DB::table('layer_user')
+            ->where('user_id', $user->id)
+            ->where('layer_id', $layer->id)
+            ->exists();
+        if ($inPivot) {
+            return true;
+        }
+
+        $viewers = $layer->allowed_viewers ?? [];
+        if (is_string($viewers)) {
+            $decoded = json_decode($viewers, true);
+            $viewers = is_array($decoded) ? $decoded : [];
+        }
+        if (!is_array($viewers)) {
+            $viewers = [];
+        }
+
+        return in_array($user->id, $viewers) || in_array((string) $user->id, $viewers, true);
+    }
+
     public function getAllowedColumns(string $tableName, $user): ?array
     {
         $layer = $this->getPublishedLayerByName($tableName);
