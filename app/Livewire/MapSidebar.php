@@ -5,6 +5,8 @@ namespace App\Livewire;
 use Livewire\Component;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use App\Models\Basemap;
 use App\Models\Layer;
 
@@ -49,76 +51,68 @@ class MapSidebar extends Component
     }
 
     /**
-     * Mendapatkan daftar Layer dari GeoServer dengan Cache
+     * Mendapatkan daftar Layer dari tabel layers (hanya yang tabelnya terdaftar
+     * di geometry_columns), dengan Cache.
      */
-public function getLayersProperty()
-{
-    $user = auth()->user();
-    
-    // 1. Perbaikan: Gunakan auth()->id() yang otomatis mengembalikan null jika tidak login, 
-    // atau berikan string 'guest' sebagai fallback di cache key.
-    $userId = auth()->id() ?? 'guest';
-    $cacheKey = 'geoserver_layers_frontend_' . $this->targetWorkspace . '_' . $userId;
+    public function getLayersProperty()
+    {
+        $user = auth()->user();
 
-    return Cache::remember($cacheKey, now()->addHours(2), function () use ($user) {
-        try {
-            // 2. Perbaikan: Jika tidak ada user login, tentukan kebijakan layer publik
-            if (!$user) {
-                // Ambil layer yang ditandai publik di database
-                $dbLayers = Layer::where('is_public', true)->get()->keyBy('name');
-            } else {
-                // Jika login: Admin ambil semua, User biasa ambil yang diizinkan
-                if ($user->hasAnyRole(['super_admin', 'admin'])) {
-                    $dbLayers = Layer::all()->keyBy('name');
+        $userId = auth()->id() ?? 'guest';
+        $cacheKey = 'geoserver_layers_frontend_' . $this->targetWorkspace . '_' . $userId;
+
+        return Cache::remember($cacheKey, now()->addHours(2), function () use ($user) {
+            try {
+                if (!$user) {
+                    $dbLayers = Layer::where('is_public', true)->orderBy('name')->get()->keyBy('name');
                 } else {
-                    $dbLayers = $user->layers()->get()->keyBy('name');
+                    if ($user->hasAnyRole(['super_admin', 'admin'])) {
+                        $dbLayers = Layer::orderBy('name')->get()->keyBy('name');
+                    } else {
+                        $dbLayers = $user->layers()->orderBy('name')->get()->keyBy('name');
+                    }
                 }
-            }
 
-            // ... sisa kode Http::get dan parsing XML tetap sama ...
-            
-            $gsUser = config('geoserver.user');
-            $gsPass = config('geoserver.pass');
-            $response = Http::withBasicAuth($gsUser, $gsPass)
-                ->timeout(10)
-                ->get($this->geoserverUrl, [
-                    'service' => 'WMS',
-                    'version' => '1.1.1',
-                    'request' => 'GetCapabilities',
-                ]);
-
-            if ($response->failed()) return [];
-            $xml = simplexml_load_string($response->body());
-            $allLayers = [];
-
-            if (isset($xml->Capability->Layer->Layer)) {
-                foreach ($xml->Capability->Layer->Layer as $layer) {
-                    $fullName = (string)$layer->Name;
-                    if (str_contains($fullName, $this->targetWorkspace . ':')) {
-                        $technicalName = str_replace($this->targetWorkspace . ':', '', $fullName);
-                        
-                        if ($dbLayers->has($technicalName)) {
-                            $dbLayer = $dbLayers->get($technicalName);
-                            $allLayers[] = [
-                                'id' => $fullName,
-                                'name' => $technicalName,
-                                'title' => $dbLayer->title ?? ucwords(str_replace(['_', '-'], ' ', $technicalName)),
-                                'workspace' => $this->targetWorkspace,
-                                'project' => $dbLayer->project,
-                                'checked' => false,
-                                'opacity' => 100,
-                            ];
+                $geomSet = [];
+                if ($dbLayers->isNotEmpty()) {
+                    try {
+                        $geomTables = DB::table('geometry_columns')
+                            ->where('f_table_schema', 'public')
+                            ->whereIn('f_table_name', $dbLayers->keys()->all())
+                            ->pluck('f_table_name')
+                            ->all();
+                        $geomSet = array_flip($geomTables);
+                    } catch (\Exception $e) {
+                        foreach ($dbLayers->keys() as $tableName) {
+                            if (Schema::hasTable($tableName)) {
+                                $geomSet[$tableName] = true;
+                            }
                         }
                     }
                 }
-            }
-            return $allLayers;
 
-        } catch (\Exception $e) {
-            return [];
-        }
-    });
-}
+                $allLayers = [];
+                foreach ($dbLayers as $technicalName => $dbLayer) {
+                    if (!isset($geomSet[$technicalName])) {
+                        continue;
+                    }
+                    $allLayers[] = [
+                        'id' => $this->targetWorkspace . ':' . $technicalName,
+                        'name' => $technicalName,
+                        'title' => $dbLayer->title ?? ucwords(str_replace(['_', '-'], ' ', $technicalName)),
+                        'workspace' => $this->targetWorkspace,
+                        'project' => $dbLayer->project,
+                        'checked' => false,
+                        'opacity' => 100,
+                    ];
+                }
+
+                return $allLayers;
+            } catch (\Exception $e) {
+                return [];
+            }
+        });
+    }
 
     /**
      * Merender view dengan data yang sudah di-cache
