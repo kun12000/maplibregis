@@ -83,11 +83,6 @@ class SecurityTest extends TestCase
 
     public function test_wfst_update_endpoint_allows_admin_role_with_validation(): void
     {
-        // Mock GeoServer response
-        Http::fake([
-            '*/ows*' => Http::response('<TransactionResponse><TransactionSummary><totalUpdated>1</totalUpdated></TransactionSummary></TransactionResponse>', 200)
-        ]);
-
         $response = $this->actingAs($this->admin)->postJson(route('map.proxy.update'), [
             'layerId' => 'webgis:dummy_jalan',
             'featureId' => 'dummy_jalan.1',
@@ -97,6 +92,10 @@ class SecurityTest extends TestCase
 
         $response->assertStatus(200);
         $response->assertJson(['status' => 'success']);
+        $this->assertDatabaseHas('dummy_jalan', [
+            'gid' => 1,
+            'nama_jalan' => 'Jl. Thamrin',
+        ]);
     }
 
     public function test_column_level_authorization_restricts_viewer_to_default_columns(): void
@@ -179,5 +178,40 @@ class SecurityTest extends TestCase
 
         $response->assertStatus(422); // Validation failed
         $response->assertJsonValidationErrors(['column']);
+    }
+
+    public function test_wfst_update_rejects_forbidden_columns(): void
+    {
+        $response = $this->actingAs($this->admin)->postJson(route('map.proxy.update'), [
+            'layerId' => 'webgis:dummy_jalan',
+            'featureId' => 'dummy_jalan.1',
+            'column' => 'gid',
+            'value' => '99',
+        ]);
+
+        $response->assertStatus(422);
+        $response->assertJsonPath('status', 'error');
+
+        $responseGeom = $this->actingAs($this->admin)->postJson(route('map.proxy.update'), [
+            'layerId' => 'webgis:dummy_jalan',
+            'featureId' => 'dummy_jalan.1',
+            'column' => 'geom',
+            'value' => 'POINT(0 0)',
+        ]);
+
+        $responseGeom->assertStatus(422);
+    }
+
+    public function test_wfst_update_returns_404_when_no_rows_changed(): void
+    {
+        $response = $this->actingAs($this->admin)->postJson(route('map.proxy.update'), [
+            'layerId' => 'webgis:dummy_jalan',
+            'featureId' => 'dummy_jalan.9999',
+            'column' => 'nama_jalan',
+            'value' => 'Jl. Baru',
+        ]);
+
+        $response->assertStatus(404);
+        $response->assertJsonPath('status', 'error');
     }
 }

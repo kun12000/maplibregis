@@ -96,52 +96,115 @@ class MapController extends Controller
     }
 
     /**
-     * Proxy WFS-T: Update data atribut (Hanya Admin)
+     * Update data atribut langsung lewat query builder (Hanya Admin)
      */
     public function updateWfs(UpdateWfsRequest $request)
     {
+        $validated = $request->validated();
+
+        $tableName = $this->layerService->getTableName($validated['layerId']);
+        $layer = $this->layerService->getLayerByName($tableName);
+        if (!$layer) {
+            return response()->json(['status' => 'error', 'message' => 'Layer tidak terdaftar.'], 404);
+        }
+
+        $dbColumns = Schema::getColumnListing($tableName);
+        $column = $validated['column'];
+        if (!in_array($column, $dbColumns, true)) {
+            return response()->json(['status' => 'error', 'message' => 'Kolom tidak valid untuk tabel ini.'], 422);
+        }
+
+        $forbidden = ['gid', 'id', 'geom', 'geometry', 'shape', 'the_geom'];
+        foreach ($dbColumns as $dbCol) {
+            if (in_array(strtolower($dbCol), ['geom', 'geometry', 'shape', 'the_geom']) && strcasecmp($dbCol, $column) === 0) {
+                $forbidden[] = $column;
+            }
+        }
+        if (in_array(strtolower($column), array_map('strtolower', $forbidden), true)) {
+            return response()->json(['status' => 'error', 'message' => 'Kolom ini tidak boleh diubah.'], 422);
+        }
+
+        $featureId = (string) $validated['featureId'];
+        if (str_contains($featureId, '.')) {
+            $parts = explode('.', $featureId);
+            $featureId = end($parts);
+        }
+
+        $idCol = in_array('gid', $dbColumns) ? 'gid' : (in_array('id', $dbColumns) ? 'id' : null);
+        if (!$idCol) {
+            return response()->json(['status' => 'error', 'message' => 'Tabel tidak memiliki kolom ID.'], 422);
+        }
+
+        $cast = $this->castValueForColumn($tableName, $column, $validated['value']);
+        if (!$cast['ok']) {
+            return response()->json(['status' => 'error', 'message' => $cast['message']], 422);
+        }
+
         try {
-            $validated = $request->validated();
+            $affected = DB::table($tableName)
+                ->where($idCol, $featureId)
+                ->update([$column => $cast['value']]);
 
-            $baseUrl   = rtrim(config('geoserver.url'), '/');
-            $workspace = config('geoserver.workspace');
-            $user      = config('geoserver.user');
-            $pass      = config('geoserver.pass');
-
-            $geoserverWfsUrl = $baseUrl . '/' . $workspace . '/ows';
-            $val = htmlspecialchars($validated['value']);
-
-            $wfstBody = <<<XML
-<?xml version="1.0" encoding="UTF-8"?>
-<wfs:Transaction service="WFS" version="1.1.0" 
-    xmlns:wfs="http://www.opengis.net/wfs" 
-    xmlns:ogc="http://www.opengis.net/ogc">
-    <wfs:Update typeName="{$validated['layerId']}">
-        <wfs:Property>
-            <wfs:Name>{$validated['column']}</wfs:Name>
-            <wfs:Value>{$val}</wfs:Value>
-        </wfs:Property>
-        <ogc:Filter>
-            <ogc:FeatureId fid="{$validated['featureId']}"/>
-        </ogc:Filter>
-    </wfs:Update>
-</wfs:Transaction>
-XML;
-
-            $response = Http::withBasicAuth($user, $pass)
-                ->withBody($wfstBody, 'text/xml')
-                ->post($geoserverWfsUrl);
-
-            if ($response->successful() && !str_contains($response->body(), 'ExceptionReport')) {
-                MvtController::bustTileCache($this->layerService->getTableName($validated['layerId']));
-                return response()->json(['status' => 'success']);
+            if ($affected === 0) {
+                return response()->json(['status' => 'error', 'message' => 'Tidak ada baris yang berubah.'], 404);
             }
 
-            return response()->json(['status' => 'error', 'message' => 'GeoServer WFS-T Error'], 500);
+            MvtController::bustTileCache($tableName);
 
+            return response()->json(['status' => 'success']);
+        } catch (\InvalidArgumentException $e) {
+            return response()->json(['status' => 'error', 'message' => $e->getMessage()], 422);
+        } catch (\Illuminate\Database\QueryException $e) {
+            return response()->json(['status' => 'error', 'message' => 'Nilai tidak cocok dengan tipe kolom.'], 422);
         } catch (\Exception $e) {
             return response()->json(['status' => 'error', 'message' => $e->getMessage()], 500);
         }
+    }
+
+    private function castValueForColumn(string $tableName, string $column, $value): array
+    {
+        $type = strtolower((string) Schema::getColumnType($tableName, $column));
+        $raw = is_scalar($value) ? (string) $value : '';
+
+        if (in_array($type, ['integer', 'bigint', 'smallint', 'int', 'int2', 'int4', 'int8', 'serial', 'bigserial'], true)) {
+            if (filter_var($raw, FILTER_VALIDATE_INT) === false) {
+                return ['ok' => false, 'message' => "Nilai '{$raw}' bukan bilangan bulat untuk kolom {$column}."];
+            }
+            return ['ok' => true, 'value' => (int) $raw];
+        }
+
+        if (in_array($type, ['float', 'double', 'real', 'decimal', 'numeric', 'float4', 'float8'], true)) {
+            if (!is_numeric($raw)) {
+                return ['ok' => false, 'message' => "Nilai '{$raw}' bukan angka untuk kolom {$column}."];
+            }
+            return ['ok' => true, 'value' => (float) $raw];
+        }
+
+        if (in_array($type, ['boolean', 'bool'], true)) {
+            $bool = filter_var($raw, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+            if ($bool === null) {
+                return ['ok' => false, 'message' => "Nilai '{$raw}' bukan boolean untuk kolom {$column}."];
+            }
+            return ['ok' => true, 'value' => $bool];
+        }
+
+        if (in_array($type, ['date', 'datetime', 'timestamp', 'timestamp without time zone', 'timestamp with time zone'], true)) {
+            try {
+                return ['ok' => true, 'value' => \Carbon\Carbon::parse($raw)->format('Y-m-d H:i:s')];
+            } catch (\Exception $e) {
+                return ['ok' => false, 'message' => "Nilai '{$raw}' bukan tanggal yang valid untuk kolom {$column}."];
+            }
+        }
+
+        if (in_array($type, ['array', 'json', 'jsonb'], true)) {
+            $decoded = json_decode($raw, true);
+            if (json_last_error() !== JSON_ERROR_NONE) {
+                return ['ok' => false, 'message' => "Nilai bukan JSON yang valid untuk kolom {$column}."];
+            }
+            return ['ok' => true, 'value' => json_encode($decoded)];
+        }
+
+        return ['ok' => true, 'value' => $raw];
     }
 
     /**
@@ -268,41 +331,118 @@ XML;
     }
 
     /**
-     * Proxy: WFS GetFeature dari GeoServer (Geometri fitur untuk zoom/popup)
-     * Mencegah eksposur URL GeoServer dan mem-bypass column-level ACL.
+     * Ambil fitur tunggal (GeoJSON) langsung dari PostGIS untuk highlight/popup.
      */
     public function proxyGetFeature(Request $request)
     {
         $layerId   = $request->query('layer', '');
-        $featureId = $request->query('featureId', '');
+        $featureId = (string) $request->query('featureId', '');
+        $user      = auth()->user();
 
-        $baseUrl   = rtrim(config('geoserver.url'), '/');
-        $workspace = config('geoserver.workspace');
-        $gsUser    = config('geoserver.user');
-        $gsPass    = config('geoserver.pass');
+        $tableName = $this->layerService->getTableName($layerId);
+        $layer     = $this->layerService->getLayerByName($tableName);
 
-        $params = [
-            'service'      => 'WFS',
-            'version'      => '1.0.0',
-            'request'      => 'GetFeature',
-            'typeName'     => $layerId,
-            'featureID'    => $featureId,
-            'outputFormat' => 'application/json',
-        ];
-
-        try {
-            $response = Http::withBasicAuth($gsUser, $gsPass)
-                ->timeout(10)
-                ->get($baseUrl . '/' . $workspace . '/ows', $params);
-
-            if ($response->failed()) {
-                return response()->json(['features' => []], 200);
-            }
-
-            return response()->json($response->json());
-        } catch (\Exception $e) {
-            return response()->json(['features' => []], 200);
+        if (!$layer || !$this->userCanAccessLayer($layer, $user)) {
+            return response()->json(['type' => 'FeatureCollection', 'features' => []], 200);
         }
+
+        $dbColumns = Schema::getColumnListing($tableName);
+        $idCol = in_array('gid', $dbColumns) ? 'gid' : (in_array('id', $dbColumns) ? 'id' : null);
+        if (!$idCol) {
+            return response()->json(['type' => 'FeatureCollection', 'features' => []], 200);
+        }
+
+        $rawId = $featureId;
+        if (str_contains($rawId, '.')) {
+            $parts = explode('.', $rawId);
+            $rawId = end($parts);
+        }
+        if ($rawId === '') {
+            return response()->json(['type' => 'FeatureCollection', 'features' => []], 200);
+        }
+
+        $geomInfo = null;
+        try {
+            $geomInfo = DB::selectOne(
+                "SELECT f_geometry_column, srid FROM geometry_columns WHERE f_table_schema = 'public' AND f_table_name = ?",
+                [$tableName]
+            );
+        } catch (\Exception $e) {
+            $geomInfo = null;
+        }
+        $geomCol = $geomInfo ? $geomInfo->f_geometry_column : (in_array('geom', $dbColumns) ? 'geom' : (in_array('geometry', $dbColumns) ? 'geometry' : null));
+        if (!$geomCol) {
+            return response()->json(['type' => 'FeatureCollection', 'features' => []], 200);
+        }
+        $srid = $geomInfo ? (int) $geomInfo->srid : null;
+
+        $allowedCols = $this->layerService->getAllowedColumns($tableName, $user);
+        $selectCols = in_array('*', $allowedCols)
+            ? array_values(array_filter($dbColumns, fn($c) => !in_array(strtolower($c), ['geom', 'geometry', 'shape'])))
+            : array_values(array_intersect($dbColumns, $allowedCols));
+        $selectCols = array_values(array_filter($selectCols, fn($c) => in_array($c, $dbColumns)));
+
+        $geomExpr = ($srid && $srid !== 4326)
+            ? "ST_AsGeoJSON(ST_Transform(\"{$geomCol}\", 4326)) as __geojson"
+            : "ST_AsGeoJSON(\"{$geomCol}\") as __geojson";
+
+        $query = DB::table($tableName)->select($selectCols)->addSelect(DB::raw($geomExpr));
+        if (!in_array($idCol, $selectCols)) {
+            $query->addSelect($idCol);
+        }
+        $row = $query->where($idCol, $rawId)->first();
+
+        if (!$row) {
+            return response()->json(['type' => 'FeatureCollection', 'features' => []], 200);
+        }
+
+        $props = (array) $row;
+        $geojson = $props['__geojson'] ?? null;
+        unset($props['__geojson']);
+
+        $fid = $props[$idCol] ?? $rawId;
+
+        return response()->json([
+            'type' => 'FeatureCollection',
+            'features' => [[
+                'type' => 'Feature',
+                'id' => $tableName . '.' . $fid,
+                'geometry' => $geojson ? json_decode($geojson, true) : null,
+                'properties' => $props,
+            ]],
+        ]);
+    }
+
+    private function userCanAccessLayer($layer, $user): bool
+    {
+        if (!$layer || !$user) {
+            return false;
+        }
+        if ($user->hasAnyRole(['super_admin', 'admin'])) {
+            return true;
+        }
+        if ($layer->is_public) {
+            return true;
+        }
+
+        $inPivot = DB::table('layer_user')
+            ->where('user_id', $user->id)
+            ->where('layer_id', $layer->id)
+            ->exists();
+        if ($inPivot) {
+            return true;
+        }
+
+        $viewers = $layer->allowed_viewers ?? [];
+        if (is_string($viewers)) {
+            $decoded = json_decode($viewers, true);
+            $viewers = is_array($decoded) ? $decoded : [];
+        }
+        if (!is_array($viewers)) {
+            $viewers = [];
+        }
+
+        return in_array($user->id, $viewers) || in_array((string) $user->id, $viewers, true);
     }
 
     /**

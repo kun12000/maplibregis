@@ -49,33 +49,7 @@ class UpdateWfsRequest extends FormRequest
                     return; // Tidak perlu validasi lanjutan jika kolom tidak valid
                 }
                 
-                // Jika kolom yang diupdate adalah data spasial
-                if (in_array($column, ['geom', 'geometry', 'shape', 'the_geom']) && !empty($value)) {
-                    try {
-                        // Kita asumsikan input berupa WKT (Well-Known Text) atau GeoJSON
-                        // Fungsi ST_GeomFromText akan error jika format tidak valid.
-                        $isValid = \Illuminate\Support\Facades\DB::selectOne("
-                            SELECT ST_IsValid(ST_GeomFromText(?)) as is_valid
-                        ", [$value]);
-                        
-                        if (!$isValid || !$isValid->is_valid) {
-                            $validator->errors()->add('value', 'Format Geometri keruangan tidak valid.');
-                        }
-                    } catch (\Exception $e) {
-                        // Jika ST_GeomFromText gagal, mari coba dengan ST_GeomFromGeoJSON
-                        try {
-                            $isValidGeoJson = \Illuminate\Support\Facades\DB::selectOne("
-                                SELECT ST_IsValid(ST_GeomFromGeoJSON(?)) as is_valid
-                            ", [$value]);
-                            
-                            if (!$isValidGeoJson || !$isValidGeoJson->is_valid) {
-                                $validator->errors()->add('value', 'Format GeoJSON keruangan tidak valid.');
-                            }
-                        } catch (\Exception $e2) {
-                            $validator->errors()->add('value', 'Bentuk/format Geometri rusak dan ditolak oleh PostGIS.');
-                        }
-                    }
-                }
+
             }
         ];
     }

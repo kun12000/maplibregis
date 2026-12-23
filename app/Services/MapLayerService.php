@@ -32,7 +32,7 @@ class MapLayerService
         if (!$layer) return null;
 
         if (!$user) {
-            return ['gid', 'id', 'lat', 'lng'];
+            return $layer->is_public ? ['gid', 'id', 'lat', 'lng'] : null;
         }
 
         if ($user->hasAnyRole(['super_admin', 'admin'])) {
@@ -43,6 +43,20 @@ class MapLayerService
             ->where('user_id', $user->id)
             ->where('layer_id', $layer->id)
             ->first();
+
+        $isAllowedViewer = false;
+        $viewers = $layer->allowed_viewers ?? [];
+        if (is_string($viewers)) {
+            $decoded = json_decode($viewers, true);
+            $viewers = is_array($decoded) ? $decoded : [];
+        }
+        if (is_array($viewers)) {
+            $isAllowedViewer = in_array($user->id, $viewers) || in_array((string) $user->id, $viewers, true);
+        }
+
+        if (!$layer->is_public && !$pivot && !$isAllowedViewer) {
+            return null;
+        }
 
         if (!$pivot || !$pivot->allowed_columns) {
             return ['gid', 'id', 'lat', 'lng'];
