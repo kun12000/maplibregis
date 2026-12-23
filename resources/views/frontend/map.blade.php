@@ -311,6 +311,7 @@
                     isFilteredByMap: false,
 
                     wmsLayers: {},
+                    cqlFilters: {},
                     currentBasemap: null,
                     highlightLayer: null,
                     activePopup: null,
@@ -906,13 +907,16 @@
                         };
                     };
                     const saved = Object.keys(this.wmsLayers).map(id => ({
-                        id, checked: true, opacity: this.wmsLayers[id].opacity, cql_filter: this.wmsLayers[id].cql_filter
+                        id, checked: true, opacity: this.wmsLayers[id].opacity, cql_filter: this.cqlFilters[id] || this.wmsLayers[id].cql_filter || ''
                     }));
                     const readd = () => {
                         this._applyProjection();
                         this._ensureHighlightLayers();
                         this.wmsLayers = {};
-                        saved.forEach(l => this._addMvtLayer(l));
+                        saved.forEach(l => {
+                            this.cqlFilters[l.id] = l.cql_filter || '';
+                            this._addMvtLayer(l);
+                        });
                         if (this.isGlobe) this._applySky(true); else if (this.is3D) this._applySky(false);
                     };
                     let done = false;
@@ -923,11 +927,14 @@
                 },
 
                 updateLayer(layer) {
+                    if (this.cqlFilters[layer.id] === undefined && layer.cql_filter) {
+                        this.cqlFilters[layer.id] = String(layer.cql_filter).trim();
+                    }
                     if (this.wmsLayers[layer.id]) {
                         this._removeWmsLayer(layer.id);
                     }
                     if (layer.checked) {
-                        this._addMvtLayer(layer);
+                        this._addMvtLayer({ ...layer, cql_filter: this.cqlFilters[layer.id] || layer.cql_filter || '' });
                         if (this.activeTableName !== layer.id && this.showTable) {
                             this.openAttributeTable(layer);
                         }
@@ -940,11 +947,12 @@
                 },
 
                 applyCqlFilter(layerData) {
-                    const rec = this.wmsLayers[layerData.id];
-                    if (!rec) return;
-                    this._removeWmsLayer(layerData.id);
-                    this._addMvtLayer(layerData);
-                    const filterValue = layerData.cql_filter ? layerData.cql_filter.trim() : '';
+                    const filterValue = layerData.cql_filter ? String(layerData.cql_filter).trim() : '';
+                    this.cqlFilters[layerData.id] = filterValue;
+                    if (this.wmsLayers[layerData.id]) {
+                        this._removeWmsLayer(layerData.id);
+                        this._addMvtLayer({ ...layerData, cql_filter: filterValue });
+                    }
                     this.showToast(filterValue !== '' ? 'Filter aktif' : 'Filter dihapus', 'success');
 
                     if (this.showTable && this.activeTableName === layerData.id) {
@@ -968,7 +976,10 @@
                     try {
                         let cqlParam = '';
                         const activeLayer = this.wmsLayers[this.activeTableName];
-                        if (activeLayer && activeLayer.cql_filter) {
+                        const storedCql = this.cqlFilters[this.activeTableName];
+                        if (storedCql !== undefined) {
+                            cqlParam = storedCql || '';
+                        } else if (activeLayer && activeLayer.cql_filter) {
                             cqlParam = activeLayer.cql_filter;
                         }
 
@@ -1144,7 +1155,10 @@
                     this.showToast(`Menyiapkan file ${format.toUpperCase()}...`, 'success');
                     const routeName = format === 'geojson' ? '{{ route('map.api.export-geojson') }}' : '{{ route('map.api.export') }}';
                     const activeLayer = this.wmsLayers[this.activeTableName];
-                    const cqlParam = activeLayer?.cql_filter ? '&cql_filter=' + encodeURIComponent(activeLayer.cql_filter) : '';
+                    const cqlValue = (this.cqlFilters[this.activeTableName] !== undefined)
+                        ? this.cqlFilters[this.activeTableName]
+                        : (activeLayer?.cql_filter || '');
+                    const cqlParam = cqlValue ? '&cql_filter=' + encodeURIComponent(cqlValue) : '';
                     window.location.href = `${routeName}?layer=${this.activeTableName}&search=${this.tableSearch}${cqlParam}`;
                 },
 

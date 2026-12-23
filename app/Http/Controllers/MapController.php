@@ -263,6 +263,7 @@ class MapController extends Controller
     {
         $layerId   = $request->query('layer', '');
         $cqlFilter = $request->query('cql_filter', '');
+        $user      = auth()->user();
 
         $tableName = $this->layerService->getTableName($layerId);
         $layer = $this->layerService->getPublishedLayerByName($tableName);
@@ -271,13 +272,21 @@ class MapController extends Controller
             return response()->json(['cql_filter' => $cqlFilter]);
         }
 
-        $dbColumns = Schema::getColumnListing($tableName);
+        $allowedCols = $this->layerService->getAllowedColumns($tableName, $user);
+        if (!$allowedCols) {
+            return response()->json(['cql_filter' => '']);
+        }
 
+        $dbColumns = Schema::getColumnListing($tableName);
         if (empty($dbColumns)) {
             return response()->json(['cql_filter' => $cqlFilter]);
         }
 
-        $normalized = $this->cqlService->normalize($cqlFilter, $dbColumns);
+        $filterableColumns = in_array('*', $allowedCols, true)
+            ? $dbColumns
+            : array_values(array_intersect($dbColumns, $allowedCols));
+
+        $normalized = $this->cqlService->normalize($cqlFilter, $filterableColumns);
 
         return response()->json(['cql_filter' => $normalized]);
     }

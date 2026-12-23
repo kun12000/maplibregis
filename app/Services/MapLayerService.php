@@ -134,7 +134,10 @@ class MapLayerService
         $query = DB::table($tableName)->select($selectCols);
 
         if (!empty($cqlFilter)) {
-            $this->cqlService->applyToQuery($query, $cqlFilter, $dbColumns);
+            $filterableColumns = in_array('*', $allowedCols, true)
+                ? $dbColumns
+                : array_values(array_intersect($dbColumns, $allowedCols));
+            $this->cqlService->applyToQuery($query, $cqlFilter, $filterableColumns);
         }
 
         if (!empty($search)) {

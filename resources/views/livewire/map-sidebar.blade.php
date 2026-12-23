@@ -125,6 +125,7 @@
         const rawCql = this.buildCql(layer.filterRows);
         if (rawCql === '') {
             layer.cql_filter = '';
+            this.saveLayerConfig(layer);
             this.$dispatch('apply-cql', { layer: layer });
             return;
         }
@@ -142,12 +143,14 @@
             layer.cql_filter = rawCql;
         }
 
+        this.saveLayerConfig(layer);
         this.$dispatch('apply-cql', { layer: layer });
     },
 
     resetBuilder(layer) {
         layer.filterRows = [{ field: '', operator: '=', value: '' }];
         layer.cql_filter = '';
+        this.saveLayerConfig(layer);
         this.$dispatch('apply-cql', { layer: layer });
     },
 

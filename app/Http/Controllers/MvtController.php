@@ -71,7 +71,12 @@ class MvtController extends Controller
 
         $filterQuery = DB::table($tableName);
         if (!empty($cql)) {
-            $this->cqlService->applyToQuery($filterQuery, $cql, Schema::getColumnListing($tableName));
+            $dbColumns = Schema::getColumnListing($tableName);
+            $allowedCols = $this->layerService->getAllowedColumns($tableName, $user);
+            $filterableColumns = in_array('*', ($allowedCols ?? []), true)
+                ? $dbColumns
+                : array_values(array_intersect($dbColumns, $allowedCols ?? []));
+            $this->cqlService->applyToQuery($filterQuery, $cql, $filterableColumns);
         }
         $baseSql = $filterQuery->toSql();
         $bindings = $filterQuery->getBindings();

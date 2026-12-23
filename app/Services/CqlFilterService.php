@@ -12,13 +12,125 @@ class CqlFilterService
      */
     public function getActualColumnName(string $col, array $allowedDbColumns): ?string
     {
-        $lowerCol = strtolower($col);
+        $normalized = $this->normalizeColumnToken($col);
         foreach ($allowedDbColumns as $dbCol) {
-            if (strtolower($dbCol) === $lowerCol) {
+            if (strtolower((string) $dbCol) === strtolower($normalized)) {
                 return $dbCol;
             }
         }
         return null;
+    }
+
+    private function normalizeColumnToken(string $col): string
+    {
+        $col = trim($col);
+        if (strlen($col) >= 2) {
+            $first = $col[0];
+            $last = $col[strlen($col) - 1];
+            if (($first === '"' && $last === '"') || ($first === '`' && $last === '`')) {
+                $col = substr($col, 1, -1);
+            }
+        }
+        return str_replace('""', '"', $col);
+    }
+
+    private function quoteIdentifier(string $col): string
+    {
+        return '"' . str_replace('"', '""', $col) . '"';
+    }
+
+    private function splitParts(string $cql): array
+    {
+        $parts = preg_split('/\s+AND\s+(?=(?:[^\']*\'[^\']*\')*[^\']*$)/i', $cql) ?: [];
+        return array_values(array_filter(array_map('trim', $parts), fn($p) => $p !== ''));
+    }
+
+    private function isImageColumn(string $col): bool
+    {
+        return in_array(strtolower($col), ['image', 'foto', 'gambar'], true);
+    }
+
+    private function matchColumnPrefix(string $part, array $allowedDbColumns): ?array
+    {
+        $candidates = [];
+        foreach ($allowedDbColumns as $dbCol) {
+            $candidates[] = (string) $dbCol;
+        }
+        usort($candidates, fn($a, $b) => strlen($b) <=> strlen($a));
+
+        foreach ($candidates as $dbCol) {
+            $quoted = $this->quoteIdentifier($dbCol);
+            foreach ([$quoted, $dbCol] as $candidate) {
+                if ($candidate === '') continue;
+                if (strncasecmp($part, $candidate, strlen($candidate)) === 0) {
+                    $rest = substr($part, strlen($candidate));
+                    if ($rest === '' || preg_match('/^\s/', $rest) === 1) {
+                        return [$dbCol, ltrim($rest)];
+                    }
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private function parseWrappedNullOrEmpty(string $part, array $allowedDbColumns): ?string
+    {
+        if (!preg_match('/^\((.+)\)$/s', trim($part), $m)) {
+            return null;
+        }
+        $inner = trim($m[1]);
+        $match = $this->matchColumnPrefix($inner, $allowedDbColumns);
+        if (!$match) return null;
+        [$actualCol, $rest] = $match;
+
+        $pattern = '/^IS\s+NULL\s+OR\s+(.+?)\s*=\s*\'\'$/is';
+        if (!preg_match($pattern, $rest, $m2)) {
+            return null;
+        }
+        $rightCol = $this->getActualColumnName(trim($m2[1]), $allowedDbColumns);
+        if (!$rightCol || strcasecmp($rightCol, $actualCol) !== 0) {
+            return null;
+        }
+        return $actualCol;
+    }
+
+    private function parseWrappedNullOrNotHttp(string $part, array $allowedDbColumns): ?string
+    {
+        if (!preg_match('/^\((.+)\)$/s', trim($part), $m)) {
+            return null;
+        }
+        $inner = trim($m[1]);
+        $match = $this->matchColumnPrefix($inner, $allowedDbColumns);
+        if (!$match) return null;
+        [$actualCol, $rest] = $match;
+
+        $pattern = "/^IS\\s+NULL\\s+OR\\s+(.+?)\\s+NOT\\s+LIKE\\s+'http%'$/is";
+        if (!preg_match($pattern, $rest, $m2)) {
+            return null;
+        }
+        $rightCol = $this->getActualColumnName(trim($m2[1]), $allowedDbColumns);
+        if (!$rightCol || strcasecmp($rightCol, $actualCol) !== 0) {
+            return null;
+        }
+        return $actualCol;
+    }
+
+    private function parseNotNullAndNotEmpty(string $part, array $allowedDbColumns): ?string
+    {
+        $match = $this->matchColumnPrefix($part, $allowedDbColumns);
+        if (!$match) return null;
+        [$actualCol, $rest] = $match;
+
+        $pattern = "/^IS\\s+NOT\\s+NULL\\s+AND\\s+(.+?)\\s*<>\\s*''$/is";
+        if (!preg_match($pattern, $rest, $m)) {
+            return null;
+        }
+        $rightCol = $this->getActualColumnName(trim($m[1]), $allowedDbColumns);
+        if (!$rightCol || strcasecmp($rightCol, $actualCol) !== 0) {
+            return null;
+        }
+        return $actualCol;
     }
 
     /**
@@ -28,90 +140,68 @@ class CqlFilterService
     {
         if (trim($cql) === '') return;
 
-        // Pecah per AND (case-insensitive) hanya jika AND berada di luar tanda kutip tunggal
-        $parts = preg_split('/\s+AND\s+(?=(?:[^\']*\'[^\']*\')*[^\']*$)/i', $cql);
-
-        foreach ($parts as $part) {
-            $part = trim($part);
-            if ($part === '') continue;
-
-            // Normalized wrapped form: (COL IS NULL OR COL = '')
-            if (preg_match('/^\((\w+)\s+IS\s+NULL\s+OR\s+\1\s*=\s*\'\'\)$/i', $part, $m)) {
-                $actualCol = $this->getActualColumnName($m[1], $allowedDbColumns);
-                if (!$actualCol) continue;
-                $query->whereRaw("(\"$actualCol\" IS NULL OR \"$actualCol\"::text = '')");
+        foreach ($this->splitParts($cql) as $part) {
+            $col = $this->parseWrappedNullOrEmpty($part, $allowedDbColumns);
+            if ($col) {
+                $qcol = $this->quoteIdentifier($col);
+                $query->whereRaw("({$qcol} IS NULL OR {$qcol}::text = '')");
                 continue;
             }
 
-            // Normalized wrapped form: (COL IS NULL OR COL NOT LIKE 'http%')
-            if (preg_match("/^\((\w+)\s+IS\s+NULL\s+OR\s+\1\s+NOT\s+LIKE\s+'http%'\)$/i", $part, $m)) {
-                $actualCol = $this->getActualColumnName($m[1], $allowedDbColumns);
-                if (!$actualCol) continue;
-                $query->whereRaw("(\"$actualCol\" IS NULL OR \"$actualCol\"::text NOT LIKE 'http%')");
+            $col = $this->parseWrappedNullOrNotHttp($part, $allowedDbColumns);
+            if ($col) {
+                $qcol = $this->quoteIdentifier($col);
+                $query->whereRaw("({$qcol} IS NULL OR {$qcol}::text NOT LIKE 'http%')");
                 continue;
             }
 
-            // Normalized wrapped form: COL IS NOT NULL AND COL <> ''
-            if (preg_match("/^(\w+)\s+IS\s+NOT\s+NULL\s+AND\s+\1\s*<>\s*''$/i", $part, $m)) {
-                $actualCol = $this->getActualColumnName($m[1], $allowedDbColumns);
-                if (!$actualCol) continue;
-                $query->whereRaw("(\"$actualCol\" IS NOT NULL AND \"$actualCol\"::text <> '')");
+            $col = $this->parseNotNullAndNotEmpty($part, $allowedDbColumns);
+            if ($col) {
+                $qcol = $this->quoteIdentifier($col);
+                $query->whereRaw("({$qcol} IS NOT NULL AND {$qcol}::text <> '')");
                 continue;
             }
 
-            // Normalized wrapped form: COL LIKE 'http%'
-            if (preg_match("/^(\w+)\s+LIKE\s+'http%'$/i", $part, $m)) {
-                $actualCol = $this->getActualColumnName($m[1], $allowedDbColumns);
-                if (!$actualCol) continue;
-                $query->whereRaw("\"$actualCol\"::text LIKE 'http%'");
+            $match = $this->matchColumnPrefix($part, $allowedDbColumns);
+            if (!$match) {
+                Log::debug("CQL filter: ekspresi tidak dikenali, dilewati: [{$part}]");
+                continue;
+            }
+            [$actualCol, $rest] = $match;
+            $qcol = $this->quoteIdentifier($actualCol);
+
+            if (preg_match("/^LIKE\\s+'http%'$/i", $rest)) {
+                $query->whereRaw("{$qcol}::text LIKE 'http%'");
                 continue;
             }
 
-            if (preg_match('/^(\w+)\s+IS\s+NOT\s+NULL$/i', $part, $m)) {
-                $col = $m[1];
-                $actualCol = $this->getActualColumnName($col, $allowedDbColumns);
-                if (!$actualCol) continue;
+            if (preg_match('/^IS\s+NOT\s+NULL$/i', $rest)) {
                 $query->whereNotNull($actualCol)->where($actualCol, '<>', '');
                 continue;
             }
 
-            if (preg_match('/^(\w+)\s+IS\s+NULL$/i', $part, $m)) {
-                $col = $m[1];
-                $actualCol = $this->getActualColumnName($col, $allowedDbColumns);
-                if (!$actualCol) continue;
-                $query->where(function($q) use ($actualCol) {
+            if (preg_match('/^IS\s+NULL$/i', $rest)) {
+                $query->where(function ($q) use ($actualCol) {
                     $q->whereNull($actualCol)->orWhere($actualCol, '=', '');
                 });
                 continue;
             }
 
-            // LIKE '%value%'
-            if (preg_match("/^(\w+)\s+(ILIKE|LIKE)\s+('(.*)')$/i", $part, $m)) {
-                $col = $m[1];
-                $val = $m[4]; // Mengambil string di dalam kutip
-                $actualCol = $this->getActualColumnName($col, $allowedDbColumns);
-                if (!$actualCol) continue;
-                $query->whereRaw("\"$actualCol\"::text ILIKE ?", [$val]);
+            if (preg_match("/^(ILIKE|LIKE)\\s+('(?:[^']|'')*')$/i", $rest, $m)) {
+                $val = substr($m[2], 1, -1);
+                $val = str_replace("''", "'", $val);
+                $query->whereRaw("{$qcol}::text ILIKE ?", [$val]);
                 continue;
             }
 
-            // Operator perbandingan: =, !=, <>, >=, <=, >, <
-            if (preg_match("/^(\w+)\s*(!=|<>|>=|<=|>|<|=)\s*(.+)$/", $part, $m)) {
-                $col      = trim($m[1]);
-                $operator = trim($m[2]);
-                $rawVal   = trim($m[3]);
+            if (preg_match("/^(!=|<>|>=|<=|>|<|=)\\s*(.+)$/", $rest, $m)) {
+                $operator = $m[1] === '!=' ? '<>' : $m[1];
+                $rawVal = trim($m[2]);
 
-                $actualCol = $this->getActualColumnName($col, $allowedDbColumns);
-                if (!$actualCol) continue;
-
-                // Normalkan != ke <>
-                if ($operator === '!=') $operator = '<>';
-
-                // Strip kutip tunggal jika ada (nilai string)
-                if (preg_match("/^'(.*)'$/", $rawVal, $vm)) {
-                    $val = $vm[1];
+                if (preg_match("/^'(.*)'$/s", $rawVal, $vm)) {
+                    $val = str_replace("''", "'", $vm[1]);
                 } elseif (is_numeric($rawVal)) {
-                    $val = $rawVal + 0; // cast ke int/float
+                    $val = $rawVal + 0;
                 } else {
                     $val = $rawVal;
                 }
@@ -120,7 +210,6 @@ class CqlFilterService
                 continue;
             }
 
-            // Jika tidak cocok dengan pola apapun, abaikan (jangan crash)
             Log::debug("CQL filter: ekspresi tidak dikenali, dilewati: [{$part}]");
         }
     }
@@ -134,62 +223,69 @@ class CqlFilterService
             return '';
         }
 
-        // Pecah per AND (case-insensitive) hanya jika AND berada di luar tanda kutip tunggal
-        $parts = preg_split('/\s+AND\s+(?=(?:[^\']*\'[^\']*\')*[^\']*$)/i', $cqlFilter);
         $normalizedParts = [];
 
-        foreach ($parts as $part) {
-            $part = trim($part);
-            if ($part === '') continue;
+        foreach ($this->splitParts($cqlFilter) as $part) {
+            $col = $this->parseWrappedNullOrEmpty($part, $dbColumns);
+            if ($col) {
+                $qcol = $this->quoteIdentifier($col);
+                $normalizedParts[] = "({$qcol} IS NULL OR {$qcol} = '')";
+                continue;
+            }
 
-            if (preg_match('/^(\w+)\s+(IS\s+NOT\s+NULL|IS\s+NULL)$/i', $part, $m)) {
-                $col = $m[1];
-                $op = strtoupper($m[2]);
-                $actualCol = $this->getActualColumnName($col, $dbColumns);
-                if (!$actualCol) continue; // SKIP non-existent columns
-                
-                $colName = $actualCol;
+            $col = $this->parseWrappedNullOrNotHttp($part, $dbColumns);
+            if ($col) {
+                $qcol = $this->quoteIdentifier($col);
+                $normalizedParts[] = "({$qcol} IS NULL OR {$qcol} NOT LIKE 'http%')";
+                continue;
+            }
+
+            $col = $this->parseNotNullAndNotEmpty($part, $dbColumns);
+            if ($col) {
+                $qcol = $this->quoteIdentifier($col);
+                $normalizedParts[] = "{$qcol} IS NOT NULL AND {$qcol} <> ''";
+                continue;
+            }
+
+            $match = $this->matchColumnPrefix($part, $dbColumns);
+            if (!$match) {
+                continue; // drop unknown/unsafe expression
+            }
+            [$actualCol, $rest] = $match;
+            $qcol = $this->quoteIdentifier($actualCol);
+
+            if (preg_match('/^(IS\s+NOT\s+NULL|IS\s+NULL)$/i', $rest, $m)) {
+                $op = strtoupper($m[1]);
                 if ($op === 'IS NOT NULL') {
-                    if (in_array(strtolower($colName), ['image', 'foto', 'gambar'])) {
-                        $normalizedParts[] = "{$colName} LIKE 'http%'";
-                    } else {
-                        $normalizedParts[] = "{$colName} IS NOT NULL AND {$colName} <> ''";
-                    }
+                    $normalizedParts[] = $this->isImageColumn($actualCol)
+                        ? "{$qcol} LIKE 'http%'"
+                        : "{$qcol} IS NOT NULL AND {$qcol} <> ''";
                 } else {
-                    if (in_array(strtolower($colName), ['image', 'foto', 'gambar'])) {
-                        $normalizedParts[] = "({$colName} IS NULL OR {$colName} NOT LIKE 'http%')";
-                    } else {
-                        $normalizedParts[] = "({$colName} IS NULL OR {$colName} = '')";
-                    }
+                    $normalizedParts[] = $this->isImageColumn($actualCol)
+                        ? "({$qcol} IS NULL OR {$qcol} NOT LIKE 'http%')"
+                        : "({$qcol} IS NULL OR {$qcol} = '')";
                 }
                 continue;
             }
 
-            if (preg_match("/^(\w+)\s+(ILIKE|LIKE)\s+('(.*)')$/i", $part, $m)) {
-                $col = $m[1];
-                $op = $m[2]; // ILIKE atau LIKE
-                $val = $m[3]; // beserta tanda kutipnya
-                $actualCol = $this->getActualColumnName($col, $dbColumns);
-                if (!$actualCol) continue; // SKIP non-existent columns
-                
-                $normalizedParts[] = $actualCol . " " . $op . " " . $val;
+            if (preg_match("/^LIKE\\s+'http%'$/i", $rest)) {
+                $normalizedParts[] = "{$qcol} LIKE 'http%'";
                 continue;
             }
 
-            if (preg_match("/^(\w+)\s*(!=|<>|>=|<=|>|<|=)\s*(.+)$/", $part, $m)) {
-                $col      = trim($m[1]);
-                $operator = trim($m[2]);
-                $rawVal   = trim($m[3]);
-
-                $actualCol = $this->getActualColumnName($col, $dbColumns);
-                if (!$actualCol) continue; // SKIP non-existent columns
-                
-                $normalizedParts[] = $actualCol . " " . $operator . " " . $rawVal;
+            if (preg_match("/^(ILIKE|LIKE)\\s+('(?:[^']|'')*')$/i", $rest, $m)) {
+                $normalizedParts[] = $qcol . ' ' . strtoupper($m[1]) . ' ' . $m[2];
                 continue;
             }
 
-            // Jika tidak match pattern apa-apa, biarkan saja
-            $normalizedParts[] = $part;
+            if (preg_match("/^(!=|<>|>=|<=|>|<|=)\\s*(.+)$/", $rest, $m)) {
+                $operator = $m[1];
+                $rawVal = trim($m[2]);
+                $normalizedParts[] = $qcol . ' ' . $operator . ' ' . $rawVal;
+                continue;
+            }
+
+            // Unknown operator/expression for a known column: skip for safety.
         }
 
         return implode(' AND ', $normalizedParts);

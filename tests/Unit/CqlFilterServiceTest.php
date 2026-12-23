@@ -36,31 +36,45 @@ class CqlFilterServiceTest extends TestCase
         // Test normal operator
         $cql = "nama_jalan = 'Sudirman'";
         $normalized = $this->cqlService->normalize($cql, $columns);
-        $this->assertEquals("nama_jalan = 'Sudirman'", $normalized);
+        $this->assertEquals('"nama_jalan" = \'Sudirman\'', $normalized);
 
         // Test case-insensitive column matching
         $cql = "NAMA_JALAN = 'Sudirman'";
         $normalized = $this->cqlService->normalize($cql, $columns);
-        $this->assertEquals("nama_jalan = 'Sudirman'", $normalized);
+        $this->assertEquals('"nama_jalan" = \'Sudirman\'', $normalized);
 
         // Test IS NULL and IS NOT NULL mapping for image/foto columns
         $cql = "foto IS NOT NULL";
         $normalized = $this->cqlService->normalize($cql, $columns);
-        $this->assertEquals("foto LIKE 'http%'", $normalized);
+        $this->assertEquals("\"foto\" LIKE 'http%'", $normalized);
 
         $cql = "foto IS NULL";
         $normalized = $this->cqlService->normalize($cql, $columns);
-        $this->assertEquals("(foto IS NULL OR foto NOT LIKE 'http%')", $normalized);
+        $this->assertEquals("(\"foto\" IS NULL OR \"foto\" NOT LIKE 'http%')", $normalized);
 
         // Test IS NOT NULL for standard columns
         $cql = "status IS NOT NULL";
         $normalized = $this->cqlService->normalize($cql, $columns);
-        $this->assertEquals("status IS NOT NULL AND status <> ''", $normalized);
+        $this->assertEquals("\"status\" IS NOT NULL AND \"status\" <> ''", $normalized);
 
         // Test multiple conditions separated by AND
         $cql = "status = 'Active' AND NAMA_JALAN LIKE '%Sudirman%'";
         $normalized = $this->cqlService->normalize($cql, $columns);
-        $this->assertEquals("status = 'Active' AND nama_jalan LIKE '%Sudirman%'", $normalized);
+        $this->assertEquals("\"status\" = 'Active' AND \"nama_jalan\" LIKE '%Sudirman%'", $normalized);
+    }
+
+    public function test_normalize_and_apply_support_spaced_column_name(): void
+    {
+        $columns = ['gid', 'X MIN', 'status'];
+
+        $normalized = $this->cqlService->normalize('"X MIN" = 10', $columns);
+        $this->assertEquals('"X MIN" = 10', $normalized);
+
+        $query = DB::table('dummy_table');
+        $this->cqlService->applyToQuery($query, '"X MIN" = 10', $columns);
+        $this->assertStringContainsString('"X MIN"', $query->toSql());
+        $this->assertStringContainsString('=', $query->toSql());
+        $this->assertEquals([10], $query->getBindings());
     }
 
     public function test_apply_to_query(): void
