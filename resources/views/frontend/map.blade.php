@@ -479,6 +479,7 @@
                                 type: 'raster',
                                 tiles: [baseUrl],
                                 tileSize: 256,
+                                maxzoom: 16,
                                 attribution: 'Tiles &copy; Esri'
                             }
                         },
@@ -494,7 +495,8 @@
                         center: [118.0149, -2.5489],
                         zoom: this.isGlobe ? 2.6 : 4.5,
                         attributionControl: true,
-                        maxPitch: 85
+                        maxPitch: 85,
+                        maxZoom: 18
                     });
                     // space background feel for globe
                     this.map.getCanvas().style.background = 'radial-gradient(ellipse at center, #0b1b33 0%, #020617 70%, #000 100%)';
@@ -895,7 +897,7 @@
                         return {
                             version: 8,
                             projection: { type: this.isGlobe ? 'globe' : 'mercator' },
-                            sources: { base: { type: 'raster', tiles: [tilesUrl], tileSize: 256 } },
+                            sources: { base: { type: 'raster', tiles: [tilesUrl], tileSize: 256, maxzoom: 16 } },
                             layers: [
                                 { id: 'background', type: 'background', paint: { 'background-color': isDark ? '#050b14' : '#dbeafe' } },
                                 { id: 'base', type: 'raster', source: 'base', paint: isDark ? { 'raster-saturation': -0.15, 'raster-contrast': 0.1 } : {} }
